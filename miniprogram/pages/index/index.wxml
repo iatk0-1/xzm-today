@@ -1,6 +1,6 @@
 <page-meta page-style="{{showAllPanel || homeDragId || showHomeProductPicker ? 'overflow: hidden;' : ''}}"></page-meta>
-<block wx:if="{{pageAccessReady}}">
-<view class="container" style="padding-top: {{totalNavHeight}}px;">
+<block wx:if="{{pageAccessGranted}}">
+<view class="container" aria-hidden="{{!pageAccessReady}}" style="padding-top: {{totalNavHeight}}px;">
 
   <view class="custom-nav-bar" style="padding-top: {{navTop}}px;">
 
@@ -170,9 +170,11 @@
   </view>
 </view>
 
-<include src="../../templates/productSkuPanel.wxml" />
-
-<product-entry-menu id="product-entry-menu" />
-<home-product-picker visible="{{showHomeProductPicker}}" existing-ids="{{homeExistingIds}}" bindclose="closeHomeProductPicker" bindconfirm="addHomeProducts" />
+<block wx:if="{{pageAccessReady}}">
+  <include src="../../templates/productSkuPanel.wxml" />
+  <product-entry-menu id="product-entry-menu" />
+  <home-product-picker visible="{{showHomeProductPicker}}" existing-ids="{{homeExistingIds}}" bindclose="closeHomeProductPicker" bindconfirm="addHomeProducts" />
+</block>
 
 </block>
+<view wx:if="{{pageAccessGranted && !pageAccessReady}}" class="page-access-mask" catchtap="stopPanelTouchMove" catchtouchmove="stopPanelTouchMove" aria-hidden="true"></view>

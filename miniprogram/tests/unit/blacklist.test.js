@@ -17,23 +17,34 @@ function load(file, deps, globals = {}) {
 
 function guardedPage(route, initiallyBlocked) {
   let blocked = initiallyBlocked;
+  let allowed = true;
+  let permissionRead;
   const redirects = [], calls = [];
   const wx = { showToast() {}, reLaunch: options => redirects.push(options.url) };
   const access = load('utils/blacklistAccess.js', {}, { wx });
   const auth = {
     isBlacklisted: () => blocked,
-    canAccessMenu: code => !blocked || ['messages', 'profile'].includes(code),
-    ensureAuthenticated: async () => {}, loadPermissionSnapshot: async () => {},
+    canAccessMenu: code => allowed && (!blocked || ['messages', 'profile'].includes(code)),
+    ensureAuthenticated: async () => {}, loadPermissionSnapshot: async () => permissionRead,
     getPermissionSnapshot: () => ({ currentRole: {}, menus: [] })
   };
   const permissions = load('utils/permissions.js', {
     './auth': auth, './blacklistAccess': { ...access, watch() {}, stopWatching() {} },
     './error': require('../../utils/error')
-  }, { wx });
+  }, { wx, getCurrentPages: () => [page] });
   const page = { ...permissions.wrap({
     data: {}, onLoad() { calls.push('load'); }, onShow() { calls.push('show'); }
   }), route, setData(patch) { Object.assign(this.data, patch); } };
-  return { page, permissions, redirects, calls, setBlocked(value) { blocked = value; } };
+  return {
+    page, permissions, redirects, calls,
+    setBlocked(value) { blocked = value; },
+    revokeAccess() { allowed = false; },
+    pausePermissionRead() {
+      let resume;
+      permissionRead = new Promise(resolve => { resume = resolve; });
+      return resume;
+    }
+  };
 }
 
 test('黑名单冷启动分享商品、心愿链接及首页市集均在业务加载前返回我页面', async () => {
@@ -42,11 +53,52 @@ test('黑名单冷启动分享商品、心愿链接及首页市集均在业务�
     await Promise.all([env.page.onLoad({ id: '9007199254740993', from: 'share' }), env.page.onShow()]);
     assert.equal(env.calls.length, 0);
     assert.equal(env.page.data.pageAccessReady, false);
+    assert.equal(env.page.data.pageAccessGranted, false);
     assert.equal(env.redirects[0], '/pages/user/user');
     assert.equal(env.page.data.canBrowse, false);
     assert.equal(env.page.data.canMarket, false);
     assert.equal(env.page.data.canMessages, true);
   }
+});
+
+test('首页和市集重新鉴权时保留列表挂载，确认拉黑后撤掉内容', async () => {
+  for (const route of ['pages/index/index', 'pages/market/market']) {
+    const env = guardedPage(route, false);
+    const { page } = env;
+    await Promise.all([page.onLoad(), page.onShow()]);
+    assert.equal(page.data.pageAccessGranted, true);
+    assert.equal(page.data.pageAccessReady, true);
+
+    page.onHide();
+    const resume = env.pausePermissionRead();
+    const returning = page.onShow();
+    assert.equal(page.data.pageAccessReady, false);
+    assert.equal(page.data.pageAccessGranted, true);
+    assert.deepEqual(env.calls, ['load', 'show']);
+    resume();
+    await returning;
+    assert.equal(page.data.pageAccessReady, true);
+    assert.equal(page.data.pageAccessGranted, true);
+    assert.deepEqual(env.calls, ['load', 'show', 'show']);
+
+    page.onHide();
+    env.setBlocked(true);
+    await page.onShow();
+    assert.equal(page.data.pageAccessReady, false);
+    assert.equal(page.data.pageAccessGranted, false);
+    assert.deepEqual(env.calls, ['load', 'show', 'show']);
+    assert.deepEqual(env.redirects, ['/pages/user/user']);
+  }
+});
+
+test('前台权限检查发现角色撤权时立即卸载已挂载的列表', async () => {
+  const { page, permissions, redirects, revokeAccess } = guardedPage('pages/market/market', false);
+  await Promise.all([page.onLoad(), page.onShow()]);
+  revokeAccess();
+  permissions.checkCurrentPage();
+  assert.equal(page.data.pageAccessReady, false);
+  assert.equal(page.data.pageAccessGranted, false);
+  assert.deepEqual(redirects, ['/pages/user/user']);
 });
 
 test('黑名单只保留信息、我和资料编辑，禁止购物、订单、后台及旧分享路径', () => {
@@ -79,7 +131,7 @@ test('已缓存详情再次显示时先隐藏再检查，新增黑名单拦截�
 test('详情停留时10秒检查账号状态，命中后隐藏内容并清空页面栈跳回我', async () => {
   let tick, marked = false;
   const redirects = [], intervals = [];
-  const page = { route: 'pages/wishDetail/wishDetail', data: { pageAccessReady: true },
+  const page = { route: 'pages/wishDetail/wishDetail', data: { pageAccessReady: true, pageAccessGranted: true },
     setData(patch) { Object.assign(this.data, patch); } };
   const access = load('utils/blacklistAccess.js', {
     './api': { get: async url => { assert.equal(url, '/users/me/blacklist-status'); return { blacklisted: true }; } },
@@ -93,6 +145,7 @@ test('详情停留时10秒检查账号状态，命中后隐藏内容并清空页
   await tick();
   assert.equal(marked, true);
   assert.equal(page.data.pageAccessReady, false);
+  assert.equal(page.data.pageAccessGranted, false);
   assert.deepEqual(redirects, ['/pages/user/user']);
   access.stopWatching(page);
   assert.equal(page._blacklistWatchActive, false);
@@ -151,7 +204,7 @@ test('订单黑名单按钮使用下单账号并同步同账号其他订单，�
   assert.deepEqual(updates, [['blacklist-users', '9007199254740993']]);
 });
 
-test('四个受限页面均在授权完成前隐藏整页，包含商品详情浮层', () => {
+test('受限页面首次授权前隐藏内容，首页和市集返回校验时仅遮住列表', () => {
   for (const route of ['index', 'market', 'detail', 'wishDetail']) {
     const source = fs.readFileSync(path.join(__dirname, '../../pages', route, route + '.wxml'), 'utf8').trim();
     if (source.includes('<page-meta')) {
@@ -159,8 +212,16 @@ test('四个受限页面均在授权完成前隐藏整页，包含商品详情�
       assert.doesNotMatch(source.match(/^<page-meta\b[^>]*>/)[0], /wx:(?:if|elif|else|for)\b/);
     }
     const content = source.replace(/^<page-meta\b[^>]*>\s*<\/page-meta>\s*/, '');
-    assert.ok(content.startsWith('<block wx:if="{{pageAccessReady}}">'));
-    assert.ok(source.endsWith('</block>'));
+    if (route === 'index' || route === 'market') {
+      assert.ok(content.startsWith('<block wx:if="{{pageAccessGranted}}">'));
+      assert.match(content, /aria-hidden="\{\{!pageAccessReady\}\}"/);
+      assert.match(content, /<\/block>\s*<view wx:if="\{\{pageAccessGranted && !pageAccessReady\}\}" class="page-access-mask" catchtap="\w+" catchtouchmove="\w+"/);
+      const list = content.match(/<scroll-view\b[^>]*class="(?:list-scroll|market-scroll)"[^>]*>/)[0];
+      assert.doesNotMatch(list, /pageAccessReady/);
+    } else {
+      assert.ok(content.startsWith('<block wx:if="{{pageAccessReady}}">'));
+      assert.ok(source.endsWith('</block>'));
+    }
   }
 });
 

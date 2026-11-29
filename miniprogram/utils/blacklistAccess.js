@@ -47,7 +47,7 @@ function handleDenied() {
   if (page) {
     require('./permissions').applyPagePermissions(page);
     if (!allows(page.route)) {
-      page.setData({ pageAccessReady: false });
+      page.setData({ pageAccessReady: false, pageAccessGranted: false });
       redirect();
     }
   }

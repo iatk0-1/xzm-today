@@ -118,7 +118,8 @@ function applyPagePermissions(page) {
   });
 }
 
-function deny() {
+function deny(page) {
+  page.setData({ pageAccessReady: false, pageAccessGranted: false });
   if (auth.isBlacklisted()) return blacklist.redirect();
   wx.showToast({ title: '当前角色无权访问该功能', icon: 'none' });
   wx.reLaunch({ url: '/pages/user/user' });
@@ -130,7 +131,7 @@ function checkCurrentPage() {
   const page = pages[pages.length - 1];
   if (!page) return;
   applyPagePermissions(page);
-  if (!canVisit(page.route, page._permissionOptions)) deny();
+  if (!canVisit(page.route, page._permissionOptions)) deny(page);
 }
 
 async function authorize(page) {
@@ -142,7 +143,7 @@ async function authorize(page) {
     error.permissionDenied = true;
     throw error;
   }
-  page.setData({ pageAccessReady: true });
+  page.setData({ pageAccessReady: true, pageAccessGranted: true });
   return true;
 }
 
@@ -166,30 +167,35 @@ function wrap(config) {
   const onShow = config.onShow;
   const onHide = config.onHide;
   const onUnload = config.onUnload;
-  const failure = error => {
-    if (error.permissionDenied) deny();
+  const failure = (page, error) => {
+    if (error.permissionDenied) deny(page);
     else wx.showToast({ title: getErrorMessage(error, '加载角色权限失败，请重新打开页面'), icon: 'none' });
   };
   return {
     ...guarded,
-    data: { ...config.data, pageAccessReady: false },
+    data: { ...config.data, pageAccessReady: false, pageAccessGranted: false },
     onLoad(options) {
       this._permissionOptions = options;
       this._permissionLoading = authorize(this);
-      return this._permissionLoading.then(allowed => allowed && onLoad && onLoad.call(this, options)).catch(failure);
+      return this._permissionLoading.then(allowed => allowed && onLoad && onLoad.call(this, options))
+        .catch(error => failure(this, error));
     },
     onShow() {
+      if (!this._permissionLoading && this.data.pageAccessReady) {
+        this.setData({ pageAccessReady: false });
+      }
       const ready = this._permissionLoading || authorize(this);
       return ready.then(allowed => {
         if (!allowed) return;
         blacklist.watch(this);
         return onShow && onShow.call(this);
-      }).catch(failure).finally(() => {
+      }).catch(error => failure(this, error)).finally(() => {
         if (this._permissionLoading === ready) this._permissionLoading = null;
       });
     },
     onHide(...args) {
       blacklist.stopWatching(this);
+      // 暂停展示，已授权的列表仍可保留滚动容器，等待返回时重新校验。
       this.setData({ pageAccessReady: false });
       return onHide && onHide.apply(this, args);
     },

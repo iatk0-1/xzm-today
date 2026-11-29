@@ -36,6 +36,16 @@ page {
   justify-content: flex-start;
 }
 
+.page-access-mask {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 4000;
+  background-color: #fff;
+}
+
 .message-tab-label { position: relative; }
 .message-tab-badge {
   position: absolute; top: -18rpx; left: 100%; margin-left: 2rpx;

@@ -1,5 +1,5 @@
-<block wx:if="{{pageAccessReady}}">
-<view class="market-wrapper">
+<block wx:if="{{pageAccessGranted}}">
+<view class="market-wrapper" aria-hidden="{{!pageAccessReady}}">
 
   <!-- 排序栏独立于列表滚动区，始终停留在顶部。 -->
   <view class="market-sort-tabs">
@@ -117,6 +117,7 @@
 
 </view>
 
-<product-entry-menu id="product-entry-menu" />
+<product-entry-menu id="product-entry-menu" wx:if="{{pageAccessReady}}" />
 
 </block>
+<view wx:if="{{pageAccessGranted && !pageAccessReady}}" class="page-access-mask" catchtap="stopAccessMaskEvent" catchtouchmove="stopAccessMaskEvent" aria-hidden="true"></view>
