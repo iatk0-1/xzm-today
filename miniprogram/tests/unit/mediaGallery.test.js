@@ -69,7 +69,7 @@ test('普通图片点击预览全组，拖动和禁用状态不误触预览，�
   assert.equal(previews.length, 1);
 });
 
-test('预加载完成不重置画廊位置，放大复用本地文件，失效时通知所属详情回退', () => {
+test('预加载和全屏预览保留画廊位置，放大复用本地文件，失效时通知所属详情回退', () => {
   const { instance: gallery, previews, events, definition } = setup({ images: ['a', 'b'], mediaKey: 'product' });
   gallery.onTouchStart(touch(200, 100)); gallery.onTouchMove(touch(100, 100)); gallery.onTouchEnd();
   assert.equal(gallery.data.bannerIndex, 1);
@@ -79,6 +79,9 @@ test('预加载完成不重置画廊位置，放大复用本地文件，失效�
   gallery._suppressTapUntil = 0;
   gallery.previewImage({ currentTarget: { dataset: { index: 1 } } });
   assert.deepEqual(plain(previews[0]), { current: '/tmp/b', urls: ['a', '/tmp/b'] });
+  definition.pageLifetimes.hide.call(gallery);
+  assert.equal(gallery.data.bannerIndex, 1);
+  assert.equal(gallery.data.bannerTranslateX, -375);
   gallery.onImageError(metadata('old', 0, 0, 1));
   assert.ok(!events.some(event => event.name === 'imageerror'));
   gallery.onImageError(metadata('b', 0, 0, 1));

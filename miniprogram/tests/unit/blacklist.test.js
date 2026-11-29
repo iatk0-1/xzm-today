@@ -61,8 +61,11 @@ test('黑名单冷启动分享商品、心愿链接及首页市集均在业务�
   }
 });
 
-test('首页和市集重新鉴权时保留列表挂载，确认拉黑后撤掉内容', async () => {
-  for (const route of ['pages/index/index', 'pages/market/market']) {
+const retainedPages = ['index', 'market', 'detail', 'wishDetail', 'checkout', 'quickCheckout'];
+
+test('受限页面重新鉴权时保留内容挂载，确认拉黑后撤掉内容', async () => {
+  for (const name of retainedPages) {
+    const route = `pages/${name}/${name}`;
     const env = guardedPage(route, false);
     const { page } = env;
     await Promise.all([page.onLoad(), page.onShow()]);
@@ -74,6 +77,7 @@ test('首页和市集重新鉴权时保留列表挂载，确认拉黑后撤掉�
     const returning = page.onShow();
     assert.equal(page.data.pageAccessReady, false);
     assert.equal(page.data.pageAccessGranted, true);
+    assert.equal(typeof page.stopPageAccessMaskEvent, 'function');
     assert.deepEqual(env.calls, ['load', 'show']);
     resume();
     await returning;
@@ -204,23 +208,32 @@ test('订单黑名单按钮使用下单账号并同步同账号其他订单，�
   assert.deepEqual(updates, [['blacklist-users', '9007199254740993']]);
 });
 
-test('受限页面首次授权前隐藏内容，首页和市集返回校验时仅遮住列表', () => {
-  for (const route of ['index', 'market', 'detail', 'wishDetail']) {
-    const source = fs.readFileSync(path.join(__dirname, '../../pages', route, route + '.wxml'), 'utf8').trim();
+test('受限页面首次授权前隐藏内容，返回校验时保留滚动容器和关联商品弹窗', () => {
+  const template = file => fs.readFileSync(path.join(__dirname, '../..', file), 'utf8').trim();
+  assert.match(template('templates/pageAccessMask.wxml'), /wx:if="\{\{pageAccessGranted && !pageAccessReady\}\}" class="page-access-mask" catchtap="stopPageAccessMaskEvent" catchtouchmove="stopPageAccessMaskEvent"/);
+  for (const route of retainedPages) {
+    const source = template(`pages/${route}/${route}.wxml`);
     if (source.includes('<page-meta')) {
       assert.match(source, /^<page-meta\b/, 'page-meta 必须独立放在页面最前面，不能位于权限条件容器内');
       assert.doesNotMatch(source.match(/^<page-meta\b[^>]*>/)[0], /wx:(?:if|elif|else|for)\b/);
     }
     const content = source.replace(/^<page-meta\b[^>]*>\s*<\/page-meta>\s*/, '');
-    if (route === 'index' || route === 'market') {
-      assert.ok(content.startsWith('<block wx:if="{{pageAccessGranted}}">'));
-      assert.match(content, /aria-hidden="\{\{!pageAccessReady\}\}"/);
-      assert.match(content, /<\/block>\s*<view wx:if="\{\{pageAccessGranted && !pageAccessReady\}\}" class="page-access-mask" catchtap="\w+" catchtouchmove="\w+"/);
-      const list = content.match(/<scroll-view\b[^>]*class="(?:list-scroll|market-scroll)"[^>]*>/)[0];
-      assert.doesNotMatch(list, /pageAccessReady/);
-    } else {
-      assert.ok(content.startsWith('<block wx:if="{{pageAccessReady}}">'));
-      assert.ok(source.endsWith('</block>'));
+    assert.match(content, /^<(?:block|view) wx:if="\{\{pageAccessGranted\}\}"/);
+    assert.match(content, /aria-hidden="\{\{!pageAccessReady\}\}"/);
+    assert.match(content, /<\/(?:block|view)>\s*<include src="\.\.\/\.\.\/templates\/pageAccessMask\.wxml" \/>$/);
+    if (['index', 'market', 'detail', 'wishDetail'].includes(route)) {
+      const scrollView = content.match(/<scroll-view\b[^>]*class="(?:list-scroll|market-scroll|detail-page-scroll|wish-page-scroll)"[^>]*>/)[0];
+      assert.doesNotMatch(scrollView, /wx:if="[^"]*pageAccessReady/);
+    }
+    if (route === 'detail') {
+      assert.match(content, /<scroll-view\b[^>]*class="detail-page-scroll"[^>]*>\s*<include src="[^"\n]*\/document\.wxml" \/>\s*<\/scroll-view>\s*<block wx:if="\{\{pageAccessReady\}\}">\s*<include src="[^"\n]*\/overlays\.wxml" \/>/);
+    }
+    if (route === 'wishDetail') {
+      assert.match(content, /<media-gallery id="wishMediaGallery"/);
+      assert.match(content, /<product-detail-sheet id="productSheet" access-pending="\{\{!pageAccessReady\}\}" bindvisibilitychange="onProductSheetVisibility" \/>/);
+      const sheet = template('components/productDetailSheet/index.wxml');
+      assert.match(sheet, /<page-container show="\{\{visible\}\}"/);
+      assert.match(sheet, /class="sheet-stage \{\{accessPending \? 'sheet-access-pending' : ''\}\}"/);
     }
   }
 });

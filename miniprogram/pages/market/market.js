@@ -62,8 +62,6 @@ Page(pageSync.wrap({
     customerServiceUnread.stop(this);
   },
 
-  stopAccessMaskEvent() {},
-
   // 触底加载更多
   onReachBottom: function() {
     if (!this.data.hasMore || this.data.loading || this.data.deletingWishes) return;

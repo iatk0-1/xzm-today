@@ -1,6 +1,7 @@
 @import "../../styles/detailBack.wxss";
 :host { position: relative; z-index: 3000; }
 .sheet-stage { position: fixed; inset: 0; width: 100%; overflow: hidden; z-index: 3000; }
+.sheet-access-pending { visibility: hidden; pointer-events: none; }
 .sheet-mask { position: absolute; inset: 0; background: rgba(0,0,0,.42); transition: opacity .28s; }
 .sheet-panel { position: absolute; top: 0; left: 0; width: 100%; background: #fff; border-radius: 18px 18px 0 0; overflow: hidden; will-change: transform; }
 .sheet-panel.sheet-animating { transition: transform .28s cubic-bezier(.22,.61,.36,1); }

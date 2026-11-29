@@ -1,0 +1,1 @@
+<view wx:if="{{pageAccessGranted && !pageAccessReady}}" class="page-access-mask" catchtap="stopPageAccessMaskEvent" catchtouchmove="stopPageAccessMaskEvent" aria-hidden="true"></view>

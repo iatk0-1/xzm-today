@@ -1,7 +1,9 @@
-<block wx:if="{{pageAccessReady}}">
-<scroll-view class="detail-page-scroll" scroll-y="{{!pageBannerScrollLocked}}" enhanced="{{true}}" bounces="{{false}}" show-scrollbar="{{false}}">
-  <include src="../../components/productDetail/document.wxml" />
-</scroll-view>
-<include src="../../components/productDetail/overlays.wxml" />
-
+<block wx:if="{{pageAccessGranted}}">
+  <scroll-view class="detail-page-scroll" aria-hidden="{{!pageAccessReady}}" scroll-y="{{!pageBannerScrollLocked}}" enhanced="{{true}}" bounces="{{false}}" show-scrollbar="{{false}}">
+    <include src="../../components/productDetail/document.wxml" />
+  </scroll-view>
+  <block wx:if="{{pageAccessReady}}">
+    <include src="../../components/productDetail/overlays.wxml" />
+  </block>
 </block>
+<include src="../../templates/pageAccessMask.wxml" />

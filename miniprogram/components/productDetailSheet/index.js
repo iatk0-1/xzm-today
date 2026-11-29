@@ -2,7 +2,10 @@ const { resolveDirection, moveSheet, settleSheet } = require('../../utils/produc
 const ANIMATION_MS = 280;
 
 Component({
-  properties: { productId: { type: String, value: '' } },
+  properties: {
+    productId: { type: String, value: '' },
+    accessPending: { type: Boolean, value: false }
+  },
   data: {
     visible: false, mounted: false, activeProductId: '', state: 'closed',
     expansionProgress: 0, sheetTop: 0, contentOffset: 0, documentHeight: 0, windowHeight: 667,

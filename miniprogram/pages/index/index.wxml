@@ -177,4 +177,4 @@
 </block>
 
 </block>
-<view wx:if="{{pageAccessGranted && !pageAccessReady}}" class="page-access-mask" catchtap="stopPanelTouchMove" catchtouchmove="stopPanelTouchMove" aria-hidden="true"></view>
+<include src="../../templates/pageAccessMask.wxml" />

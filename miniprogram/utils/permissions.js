@@ -174,6 +174,7 @@ function wrap(config) {
   return {
     ...guarded,
     data: { ...config.data, pageAccessReady: false, pageAccessGranted: false },
+    stopPageAccessMaskEvent() {},
     onLoad(options) {
       this._permissionOptions = options;
       this._permissionLoading = authorize(this);

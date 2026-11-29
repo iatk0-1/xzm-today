@@ -1,4 +1,5 @@
-<view wx:if="{{pageAccessReady}}" class="checkout-wrapper" bindtap="closeShippingTip">
+<block wx:if="{{pageAccessGranted}}">
+<view class="checkout-wrapper" aria-hidden="{{!pageAccessReady}}" bindtap="closeShippingTip">
   
   <view class="page-title">订单结算</view>
 
@@ -114,7 +115,7 @@
 
 </view>
 
-<view class="purchase-notice-mask" wx:if="{{showPurchaseNotice}}" bindtap="closePurchaseNotice" catchtouchmove="stopPurchaseNoticeTouch">
+<view class="purchase-notice-mask" wx:if="{{showPurchaseNotice}}" aria-hidden="{{!pageAccessReady}}" bindtap="closePurchaseNotice" catchtouchmove="stopPurchaseNoticeTouch">
   <view class="purchase-notice-modal" catchtap="stopPurchaseNoticeTouch">
     <view class="purchase-notice-modal-header">
       <text>购买须知</text>
@@ -129,3 +130,5 @@
     <view class="purchase-notice-dismiss" bindtap="closePurchaseNotice">关闭</view>
   </view>
 </view>
+</block>
+<include src="../../templates/pageAccessMask.wxml" />

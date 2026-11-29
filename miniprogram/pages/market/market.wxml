@@ -120,4 +120,4 @@
 <product-entry-menu id="product-entry-menu" wx:if="{{pageAccessReady}}" />
 
 </block>
-<view wx:if="{{pageAccessGranted && !pageAccessReady}}" class="page-access-mask" catchtap="stopAccessMaskEvent" catchtouchmove="stopAccessMaskEvent" aria-hidden="true"></view>
+<include src="../../templates/pageAccessMask.wxml" />

@@ -1,4 +1,4 @@
-<block wx:if="{{pageAccessReady}}">
+<view wx:if="{{pageAccessGranted}}" aria-hidden="{{!pageAccessReady}}">
 <view class="wish-nav" wx:if="{{!productSheetVisible}}" style="padding-top: {{statusBarHeight}}px;">
   <view class="wish-nav-row"><view class="nav-back" bindtap="goBack" aria-role="button" aria-label="返回"><view class="back-arrow"></view></view></view>
 </view>
@@ -82,7 +82,7 @@
   <view class="share-template-cancel" bindtap="closeShareTemplateSelector">取消</view>
 </view>
 
-<product-detail-sheet id="productSheet" bindvisibilitychange="onProductSheetVisibility" />
+<product-detail-sheet id="productSheet" access-pending="{{!pageAccessReady}}" bindvisibilitychange="onProductSheetVisibility" />
 
 
 <!-- 与商品详情一致的视频悬浮入口和全屏播放层 -->
@@ -92,9 +92,10 @@
   <image class="wish-floating-video-thumb" src="{{imagePaths[wish.image] || wish.image}}" mode="aspectFill" binderror="onPreloadedImageError" data-src="{{wish.image}}" />
   <view class="wish-floating-video-icon"><view class="wish-video-play-icon" /></view>
 </view>
-<view class="wish-video-overlay" wx:if="{{showVideo && !productSheetVisible}}" catchtap="closeVideoOverlay" catchtouchmove="stopVideoTap">
+<view class="wish-video-overlay" wx:if="{{pageAccessReady && showVideo && !productSheetVisible}}" catchtap="closeVideoOverlay" catchtouchmove="stopVideoTap">
   <video id="wishFullscreenVideo" class="wish-fullscreen-video" src="{{wish.videoUrl}}" autoplay loop controls object-fit="contain" show-fullscreen-btn="{{false}}" catchtap="stopVideoTap" binderror="onWishVideoError" />
   <view class="wish-close-video" catchtap="closeVideoOverlay" style="top: {{statusBarHeight + 10}}px;">×</view>
 </view>
 
-</block>
+</view>
+<include src="../../templates/pageAccessMask.wxml" />

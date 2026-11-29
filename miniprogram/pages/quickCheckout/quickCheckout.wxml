@@ -1,4 +1,5 @@
-<view wx:if="{{pageAccessReady}}" class="quick-checkout">
+<view wx:if="{{pageAccessGranted}}" class="quick-checkout" aria-hidden="{{!pageAccessReady}}">
   <view class="state" wx:if="{{error}}"><view>{{error}}</view><button bindtap="openCheckout">重试</button></view>
   <view class="state" wx:else>正在打开订单结算页…</view>
 </view>
+<include src="../../templates/pageAccessMask.wxml" />

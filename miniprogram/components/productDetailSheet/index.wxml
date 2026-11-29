@@ -1,5 +1,5 @@
 <page-container show="{{visible}}" duration="280" overlay="{{false}}" position="bottom" custom-style="height: 100%; background: transparent; overflow: visible;" bindbeforeleave="onContainerLeave" bindafterleave="onContainerLeft">
-  <view class="sheet-stage" style="height: {{windowHeight}}px;">
+  <view class="sheet-stage {{accessPending ? 'sheet-access-pending' : ''}}" aria-hidden="{{accessPending}}" style="height: {{windowHeight}}px;">
     <view class="sheet-mask" style="opacity: {{maskOpacity}};" capture-bind:touchstart="onOverlayTouchStart" catchtap="requestClose" catchtouchmove="blockTouch"></view>
     <view id="sheetPanel" class="sheet-panel {{animating ? 'sheet-animating' : ''}} {{fullscreen ? 'sheet-full' : ''}}" style="height: {{windowHeight}}px; transform: translate3d(0, {{sheetTop}}px, 0);" bindtransitionend="onTransitionEnd">
       <view wx:if="{{fullscreen}}" class="sheet-header" style="height: {{headerHeight}}px;" bindtouchstart="onHeaderTouchStart" bindtouchmove="onHeaderTouchMove" bindtouchend="onGestureEnd" bindtouchcancel="onGestureCancel">
