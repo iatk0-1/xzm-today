@@ -122,14 +122,15 @@ async function buildProduct(record) {
 async function publishDraft(item) {
   if (!auth.isAdmin() && !auth.isStallManager()) throw new Error('请切换到商品管理身份后发布');
   const user = auth.getUserInfo() || {};
-  const key = String(user.userId || user.id || '') + ':' + item.id + ':' + item.version;
+  const key = String(user.userId || user.id || '') + ':' + (item.box || 'personal') + ':' + item.id + ':' + item.version;
   let body = pending.get(key);
   if (!body) {
-    const record = await draft.loadDraft(item.id);
+    const record = await draft.loadDraft(item.id, item.box);
     draft.editorOptions(record);
     if (String(record.version) !== String(item.version)) throw new Error('草稿已更新，请刷新后重新选择');
     if (record.capabilities && !record.capabilities.edit) throw new Error((record.warnings || []).join('；') || '该草稿暂不能发布，请继续编辑核对');
-    const context = { draftType: record.draftType, relatedId: record.relatedId || null, sessionId: record.sessionId || null };
+    const context = { draftType: record.draftType, relatedId: record.relatedId || null, sessionId: record.sessionId || null,
+      ...(record.box === 'public' ? { box: 'public' } : {}) };
     if (!record.contextToken && ['edit', 'live_edit'].includes(record.draftType)) throw new Error('历史草稿需先继续编辑，核对当前商品后再发布');
     const contextToken = record.contextToken || (await draft.context(context)).token;
     body = { ...context, contextToken, sourceDraftId: String(record.id), sourceDraftVersion: record.version,

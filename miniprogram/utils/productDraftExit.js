@@ -7,7 +7,8 @@ function contextOptions(options, live) {
     relatedId: options.productId || null, sessionId: options.sessionId || null };
   return { draftType: options.editId ? 'edit' : options.convertFromLiveProductId ? 'convert' : 'create',
     relatedId: options.editId || options.convertFromLiveProductId || null,
-    sessionId: options.convertFromLiveProductId ? options.sessionId || null : null };
+    sessionId: options.convertFromLiveProductId ? options.sessionId || null : null,
+    ...(options.box === 'public' ? { box: 'public' } : {}) };
 }
 
 // 只替换保存期间没有被用户再次修改的媒体路径，不能整份旧表单覆盖新输入。
@@ -116,7 +117,7 @@ function integrateProductDraftExit(page) {
 
   page.refreshDraftCount = async function() {
     try {
-      const value = await draft.summary();
+      const value = await draft.summary(this._draftContextOptions?.box === 'public' ? { box: 'public' } : undefined);
       if (!this._draftUnloaded) this.setData({ draftCount: Number(value.total) });
     } catch (error) {
       console.warn('加载草稿数量失败:', error);
@@ -125,7 +126,7 @@ function integrateProductDraftExit(page) {
 
   page.openDraftBox = function() {
     if (this.data.draftSaving || this._pricingSubmitting) return;
-    this._draftExitTarget = '/pages/productDrafts/index';
+    this._draftExitTarget = '/pages/productDrafts/index' + (this._draftContextOptions?.box === 'public' ? '?box=public' : '');
     this.requestEditorExit();
   };
 
@@ -150,7 +151,7 @@ function integrateProductDraftExit(page) {
         const query = this._completedProductId ? (this.getDraftType
           ? 'productId=' + encodeURIComponent(this._completedProductId) + '&sessionId=' + encodeURIComponent(this._draftContextOptions.sessionId)
           : 'editId=' + encodeURIComponent(this._completedProductId))
-          : this._draftId ? 'draftId=' + encodeURIComponent(this._draftId) : Object.keys(this._draftEditorOptions || {})
+          : this._draftId ? 'draftId=' + encodeURIComponent(this._draftId) + (this._draftContextOptions?.box === 'public' ? '&box=public' : '') : Object.keys(this._draftEditorOptions || {})
           .filter(key => key !== 'draftId').map(key => key + '=' + encodeURIComponent(this._draftEditorOptions[key])).join('&');
         const route = this.getDraftType ? '/pages/liveRoomPublish/publish' : '/pages/admin/admin';
         wx.navigateTo({ url: route + '?' + query });
@@ -262,8 +263,10 @@ function integrateProductDraftExit(page) {
       await auth.ensureAuthenticated({ silent: true });
       let record = null;
       if (options.draftId) {
-        record = await draft.loadDraft(options.draftId);
+        record = await draft.loadDraft(options.draftId, options.box);
         options = draft.editorOptions(record);
+      } else if (options.box === 'public') {
+        throw new Error('请从公共草稿箱打开已有草稿');
       }
       this._draftEditorOptions = options;
       this._draftContextOptions = contextOptions(options, !!this.getDraftType);

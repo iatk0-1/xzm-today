@@ -85,9 +85,12 @@ const actionRequirements = {
   }
 };
 
-function canVisit(route) {
-  const normalized = String(route || '').replace(/^\//, '').split('?')[0];
+function canVisit(route, options) {
+  const [normalized, query] = String(route || '').replace(/^\//, '').split('?');
   if (auth.isBlacklisted()) return blacklist.allows(normalized);
+  if (normalized === 'pages/productDrafts/index' || normalized === 'pages/admin/admin') {
+    if (options?.box === 'public' || /(?:^|&)box=public(?:&|$)/.test(query || '')) return auth.canAccessMenu('publicProductDrafts');
+  }
   if (normalized === 'pages/user/user' || normalized === 'pages/purchaseConsent/purchaseConsent') return true;
   const required = requirements[normalized];
   return !!required && required.some(code => auth.canAccessMenu(code));
@@ -127,14 +130,14 @@ function checkCurrentPage() {
   const page = pages[pages.length - 1];
   if (!page) return;
   applyPagePermissions(page);
-  if (!canVisit(page.route)) deny();
+  if (!canVisit(page.route, page._permissionOptions)) deny();
 }
 
 async function authorize(page) {
   await auth.ensureAuthenticated({ silent: true });
   await auth.loadPermissionSnapshot();
   applyPagePermissions(page);
-  if (!canVisit(page.route)) {
+  if (!canVisit(page.route, page._permissionOptions)) {
     const error = new Error('当前角色无权访问该功能');
     error.permissionDenied = true;
     throw error;
@@ -171,6 +174,7 @@ function wrap(config) {
     ...guarded,
     data: { ...config.data, pageAccessReady: false },
     onLoad(options) {
+      this._permissionOptions = options;
       this._permissionLoading = authorize(this);
       return this._permissionLoading.then(allowed => allowed && onLoad && onLoad.call(this, options)).catch(failure);
     },

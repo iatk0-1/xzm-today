@@ -11,6 +11,8 @@ button::after { border:0; }
 .batch-panel { flex-shrink:0; background:#f6f6f6; }.batch-status { font-size:24rpx; color:#777; padding-top:16rpx; }.batch-actions { gap:16rpx; }.batch-actions button { flex:1; min-width:0; padding:0 16rpx; line-height:76rpx; white-space:nowrap; }.batch-actions .select-all { color:#333; background:#e8e8e8; }.batch-actions .publish-selected { background:#22864a; }.batch-actions button[disabled] { background:#ddd; color:#999; }
 .draft-pricing { margin-top:20rpx; padding-top:20rpx; border-top:1rpx solid #f0f0f0; }
 .pricing-fields { display:flex; align-items:center; gap:16rpx; }
+.draft-identity-fields { margin-bottom:14rpx; }
+.draft-identity-fields .draft-article-field { flex:1; }
 .draft-cost-field { display:flex; align-items:center; gap:12rpx; flex:0 0 224rpx; min-width:0; }
 .pricing-label { flex-shrink:0; font-size:23rpx; color:#777; white-space:nowrap; }
 .draft-cost-input { width:0; min-width:0; flex:1; height:60rpx; line-height:60rpx; box-sizing:border-box; border-radius:10rpx; background:#f5f5f5; padding:0 12rpx; font-size:26rpx; color:#222; }

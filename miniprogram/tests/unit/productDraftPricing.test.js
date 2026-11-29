@@ -41,12 +41,12 @@ function harness({ manager = false, data = {}, record = {}, rules, preview, save
     }
   };
   const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../utils/productDraftPricing.js'), 'utf8'), {
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../pages/productDrafts/productDraftPricing.js'), 'utf8'), {
     module, console, require(name) {
-      if (name === './api') return api;
-      if (name === './auth') return { isAdmin: () => !manager, isStallManager: () => manager };
-      if (name === './draft') return draft;
-      return require('../../utils/' + name.slice(2));
+      if (name === '../../utils/api') return api;
+      if (name === '../../utils/auth') return { isAdmin: () => !manager, isStallManager: () => manager };
+      if (name === '../../utils/draft') return draft;
+      return require(name);
     }
   });
   const editor = module.exports.createDraftPricingEditor();
@@ -70,6 +70,23 @@ test('普通草稿统一全部SKU成本后重算售价，保留SKU身份、库�
   assert.equal(env.calls.filter(call => call[0] === 'post').length, 1);
   assert.equal(env.writes[0].options.clientDraftKey, 'client-draft-key');
   assert.equal(env.writes[0].options.contextToken, 'baseline');
+});
+
+test('快捷编辑货号保留多种售价，手填统一售价保留成本和计价规则', async () => {
+  const env = harness({ data: { articleNo: 'OLD-1' }, record: { box: 'public', contextToken: null } });
+  const model = await env.load();
+  assert.equal(model.mixedPrices, true);
+  assert.equal(model.priceText, '88.00–99.00');
+  await env.editor.save(model, { articleNo: ' TEST-2 ', articleChanged: true });
+  assert.equal(env.record().draftData.articleNo, 'TEST-2');
+  assert.deepEqual(env.record().draftData.skuList.map(sku => sku.price), ['88', '99']);
+  await env.editor.save(model, { priceInput: '109.50', priceChanged: true });
+  assert.deepEqual(env.record().draftData.skuList.map(sku => [sku.price, sku.costPrice]), [['109.50','10'],['109.50','20']]);
+  assert.equal(env.record().draftData.pricingRuleId, '30');
+  assert.equal(env.writes[1].options.box, 'public');
+  assert.equal(env.calls.filter(([method]) => method === 'post').length, 0);
+  const manager = harness({ manager: true });
+  await assert.rejects(manager.editor.save(await manager.load(), { priceInput: '20', priceChanged: true }), /不能直接修改/);
 });
 
 for (const type of ['create', 'edit', 'convert', 'live_create', 'live_edit']) {

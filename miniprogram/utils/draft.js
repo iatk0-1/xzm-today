@@ -86,14 +86,14 @@ async function saveDraftRemote(draftData, uploadFn, opts) {
     draftType: opts.draftType, relatedId: opts.relatedId || null, sessionId: opts.sessionId || null,
     version: opts.version, schemaVersion: 1, contextToken: opts.contextToken, draftData: processed
   };
-  return opts.id ? api.put('/drafts/v2/' + encodeURIComponent(opts.id), body) : api.post('/drafts/v2', body);
+  return opts.id ? api.put('/drafts/v2/' + encodeURIComponent(opts.id) + boxQuery(opts.box), body) : api.post('/drafts/v2', body);
 }
 
 // 加载草稿：GET /drafts，返回 { id, draftType, relatedId, draftData, savedAt }
 // 无草稿时返回 null
-async function loadDraftRemote(id) {
+async function loadDraftRemote(id, box) {
   if (!id) throw new Error('请指定要打开的草稿');
-  return api.get('/drafts/v2/' + encodeURIComponent(id));
+  return api.get('/drafts/v2/' + encodeURIComponent(id) + boxQuery(box));
 }
 
 // 删除草稿
@@ -113,11 +113,14 @@ function query(data) {
     .map(key => encodeURIComponent(key) + '=' + encodeURIComponent(data[key])).join('&');
 }
 
+function boxQuery(box) { return box === 'public' ? '?box=public' : ''; }
+
 function createKey() { return 'draft_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 14); }
 
 function editorOptions(record) {
   if (!record || !['create', 'edit', 'convert', 'live_create', 'live_edit'].includes(record.draftType)) throw new Error('草稿类型无效');
   const options = { draftId: String(record.id) };
+  if (record.box === 'public') options.box = 'public';
   if (record.draftType === 'edit') options.editId = String(record.relatedId);
   if (record.draftType === 'convert') options.convertFromLiveProductId = String(record.relatedId);
   if (record.sessionId) options.sessionId = String(record.sessionId);
@@ -127,7 +130,7 @@ function editorOptions(record) {
 
 function editorUrl(record) {
   const page = record.draftType.indexOf('live_') === 0 ? '/pages/liveRoomPublish/publish' : '/pages/admin/admin';
-  return page + '?draftId=' + encodeURIComponent(String(record.id));
+  return page + '?draftId=' + encodeURIComponent(String(record.id)) + (record.box === 'public' ? '&box=public' : '');
 }
 
 function formatTime(value) {
@@ -149,8 +152,8 @@ module.exports = {
   list: data => api.get('/drafts/v2?' + query(data)),
   summary: data => api.get('/drafts/v2/summary?' + query(data)),
   context: data => api.get('/drafts/v2/context?' + query(data)),
-  batchDelete: items => api.post('/drafts/v2/batch-delete', { items }),
-  submit: data => api.post('/product-submissions/v2', data),
+  batchDelete: (items, box) => api.post('/drafts/v2/batch-delete' + boxQuery(box), { items }),
+  submit: ({ box, ...data }) => api.post('/product-submissions/v2' + boxQuery(box), data),
   createKey, editorOptions, editorUrl, formatTime,
   uploadMedia: _uploadAllImages
 };

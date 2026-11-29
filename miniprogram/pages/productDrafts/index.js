@@ -2,7 +2,7 @@ const auth = require('../../utils/auth');
 const draft = require('../../utils/draft');
 const { getErrorMessage } = require('../../utils/error');
 const { publishDraft } = require('../../utils/productDraftPublisher');
-const { createDraftPricingEditor } = require('../../utils/productDraftPricing');
+const { createDraftPricingEditor, quickDraftFields } = require('./productDraftPricing');
 
 const TYPES = [
   { value: '', label: '全部' }, { value: 'create', label: '普通新增' },
@@ -10,8 +10,12 @@ const TYPES = [
   { value: 'live_create', label: '直播新增' }, { value: 'live_edit', label: '直播编辑' }
 ];
 
+function hasPendingEdits(model) {
+  return model.costChanged || model.ruleChanged || model.articleChanged || model.priceChanged || model.pendingSave;
+}
+
 Page({
-  data: { types: TYPES, typeIndex: 0, keyword: '', sessionId: '', items: [], total: 0, limit: 100,
+  data: { types: TYPES, typeIndex: 0, keyword: '', sessionId: '', box: '', items: [], total: 0, limit: 100,
     loading: false, refreshing: false, deleting: false, hasMore: false, error: '', moreError: '',
     selecting: false, selectedCount: 0, allSelected: false, selectingAll: false,
     publishing: false, publishProgress: '', authorized: false },
@@ -21,12 +25,15 @@ Page({
     this._publishErrors = new Map();
     this._pricingEditor = createDraftPricingEditor();
     this._pricingModels = new Map(); this._pricingLoads = new Map(); this._pricingSaves = new Map();
-    this.setData({ sessionId: options.sessionId || '' });
+    const box = options.box === 'public' ? 'public' : '';
+    this.setData({ box, sessionId: box ? '' : options.sessionId || '', types: box ? TYPES.slice(0, 2) : TYPES });
+    if (box) wx.setNavigationBarTitle({ title: '公共草稿箱' });
   },
   async onShow() {
     try {
       await auth.ensureAuthenticated({ silent: true });
       if (!auth.isAdmin() && !auth.isStallManager()) throw new Error('请切换到商品管理身份后查看草稿');
+      if (this.data.box && !auth.canAccessMenu('publicProductDrafts')) throw new Error('当前角色未获授权使用公共草稿箱');
       this.setData({ authorized: true });
       await this.reload();
     } catch (error) { this.setData({ authorized: false, error: getErrorMessage(error, '加载草稿失败') }); }
@@ -50,8 +57,8 @@ Page({
     this._page = 0; this._selected.clear(); this._publishErrors.clear();
     this.setData({ items: [], selectedCount: 0, allSelected: false, error: '', moreError: '', refreshing: true });
     const generation = this._generation;
-    const count = draft.summary({ sessionId: this.data.sessionId }).then(value => {
-      if (!this._unloaded && generation === this._generation) this.setData({ total: Number(value.total), limit: value.limit });
+    const count = draft.summary({ sessionId: this.data.sessionId, box: this.data.box }).then(value => {
+      if (!this._unloaded && generation === this._generation) this.setData({ total: Number(value.total), limit: value.limit ?? null });
     }).catch(error => {
       if (!this._unloaded && generation === this._generation) this.setData({ error: getErrorMessage(error, '读取草稿数量失败，请重试') });
     });
@@ -63,14 +70,14 @@ Page({
     this.setData({ loading: true, moreError: '' });
     try {
       const value = await draft.list({ page, size: 20, keyword: this.data.keyword.trim(),
-        draftType: TYPES[this.data.typeIndex].value, sessionId: this.data.sessionId });
+        draftType: this.data.types[this.data.typeIndex].value, sessionId: this.data.sessionId, box: this.data.box });
       if (this._unloaded || generation !== this._generation) return;
       const rows = (value.content || []).map(item => ({ ...item, id: String(item.id),
         typeLabel: (TYPES.find(type => type.value === item.draftType) || {}).label || '历史草稿',
         savedText: draft.formatTime(item.savedAt), selected: this._selected.has(String(item.id)),
         stallsText: ((item.summary || {}).stalls || []).map(stall => stall.name).join('、'),
         warningText: [this._publishErrors.get(String(item.id)), ...(item.warnings || [])].filter(Boolean).join('；'),
-        pricing: { loading: true, ready: false, costInput: '', ruleName: '加载中…', rules: [] } }));
+        pricing: { loading: true, ready: false, costInput: '', articleNo: item.summary?.articleNo || '', ruleName: '加载中…', rules: [] } }));
       const merged = page === 1 ? rows : this.data.items.concat(rows);
       this._page = page;
       this.setData({ items: merged.filter((row, i, all) => all.findIndex(item => item.id === row.id) === i),
@@ -102,10 +109,12 @@ Page({
     const model = this._pricingModels.get(id);
     if (!model) return;
     const pricing = { ready: true, loading: false, costInput: model.costInput, mixedCosts: model.mixedCosts,
+      articleNo: model.articleNo, priceInput: model.priceInput, priceEditable: model.priceEditable,
+      mixedPrices: model.mixedPrices, priceText: model.priceText,
       ruleName: model.ruleName || '未选择', rules: model.rules.map(rule => ({ id: rule.id, name: rule.name })),
       ruleIndex: Math.max(0, model.rules.findIndex(rule => rule.id === model.ruleId)),
-      saving: !!model.saving, dirty: model.costChanged || model.ruleChanged,
-      saved: model.saved, priceText: (model.record.draftData || {}).displayPrice || '', error: model.error || '' };
+      saving: !!model.saving, dirty: !!hasPendingEdits(model),
+      saved: model.saved, error: model.error || '' };
     this.setData({ items: this.data.items.map(row => row.id === id ? { ...row, pricing } : row) });
   },
   async ensurePricing(row) {
@@ -144,6 +153,22 @@ Page({
     if (!this.isBatchBusy() && String(model.costInput) !== e.detail.value) this.onDraftCostInput(e);
     return this.saveCardPricing(id).catch(() => {});
   },
+  onDraftFieldInput(e) {
+    if (this.isBatchBusy()) return;
+    const { id, field } = e.currentTarget.dataset;
+    const model = this._pricingModels.get(String(id));
+    if (!model || (field !== 'article' && (field !== 'price' || !model.priceEditable))) return;
+    const key = field === 'article' ? 'articleNo' : 'priceInput';
+    if (model[key] === e.detail.value) return;
+    model[key] = e.detail.value;
+    model[field + 'Changed'] = true;
+    model.revision++; model.error = ''; model.saved = false;
+    this.renderPricing(String(id));
+  },
+  onDraftFieldBlur(e) {
+    this.onDraftFieldInput(e);
+    return this.saveCardPricing(String(e.currentTarget.dataset.id)).catch(() => {});
+  },
   onDraftRuleChange(e) {
     if (this.isBatchBusy()) return;
     const id = String(e.currentTarget.dataset.id), model = this._pricingModels.get(id);
@@ -157,7 +182,7 @@ Page({
   retrySavePricing(e) { return this.saveCardPricing(String(e.currentTarget.dataset.id)).catch(() => {}); },
   async saveCardPricing(id) {
     const model = this._pricingModels.get(id);
-    if (!model || (!model.costChanged && !model.ruleChanged && !model.pendingSave)) return;
+    if (!model || !hasPendingEdits(model)) return;
     if (this._pricingSaves.has(id)) {
       if (model.revision !== model.savingRevision) model.saveRequested = true;
       return this._pricingSaves.get(id);
@@ -172,10 +197,13 @@ Page({
           const revision = model.revision;
           model.savingRevision = revision;
           const changes = { costInput: model.costInput, ruleId: model.ruleId,
-            costChanged: model.costChanged, ruleChanged: model.ruleChanged };
+            costChanged: model.costChanged, ruleChanged: model.ruleChanged, articleNo: model.articleNo,
+            articleChanged: !!model.articleChanged, priceInput: model.priceInput, priceChanged: !!model.priceChanged };
           const record = await this._pricingEditor.save(model, changes);
           if (model.revision === revision) {
             model.costChanged = false; model.ruleChanged = false; model.saved = true;
+            model.articleChanged = false; model.priceChanged = false;
+            Object.assign(model, quickDraftFields(record.draftData));
             if (changes.costChanged) model.costInput = record.draftData.costPrice;
           }
           model.error = '';
@@ -186,7 +214,7 @@ Page({
               warningText: (record.warnings || []).join('；') } : row) });
         }
       } catch (error) {
-        model.error = getErrorMessage(error, '成本和规则未保存，请重试');
+        model.error = getErrorMessage(error, '商品信息未保存，请重试');
         throw error;
       } finally {
         model.saving = false;
@@ -199,7 +227,7 @@ Page({
   },
   async flushPricingChanges() {
     for (const [id, model] of this._pricingModels) {
-      if (model.costChanged || model.ruleChanged || model.pendingSave || model.saving) await this.saveCardPricing(id);
+      if (hasPendingEdits(model) || model.saving) await this.saveCardPricing(id);
     }
   },
   loadMore() { if (!this.isBatchBusy() && !this.data.loading && this.data.hasMore) return this.fetchPage(this._page + 1, this._generation); },
@@ -245,6 +273,7 @@ Page({
     return this.publishItems(selected);
   },
   publishOne(e) {
+    if (this.data.box) return;
     const row = this.data.items.find(item => item.id === String(e.currentTarget.dataset.id));
     if (row) return this.publishItems([{ id: row.id, version: row.version, title: row.title }]);
   },
@@ -262,7 +291,8 @@ Page({
           await this.saveCardPricing(item.id);
           if (this._unloaded) break;
           const model = this._pricingModels.get(item.id);
-          result = await publishDraft({ ...item, version: model ? model.record.version : item.version });
+          result = await publishDraft({ ...item, version: model ? model.record.version : item.version,
+            ...(this.data.box ? { box: this.data.box } : {}) });
         }
         catch (error) {
           const message = getErrorMessage(error, '发布失败，请重试');
@@ -287,8 +317,8 @@ Page({
       this._page = 0;
       await this.fetchPage(1, this._generation);
       try {
-        const count = await draft.summary({ sessionId: this.data.sessionId });
-        if (!this._unloaded) this.setData({ total: Number(count.total), limit: count.limit });
+        const count = await draft.summary({ sessionId: this.data.sessionId, box: this.data.box });
+        if (!this._unloaded) this.setData({ total: Number(count.total), limit: count.limit ?? null });
       } catch (error) { console.warn('刷新草稿数量失败:', error); }
       if (this._unloaded) return;
       if (failures.length) wx.showModal({ title: '已发布 ' + succeeded + ' 份，失败 ' + failures.length + ' 份',
@@ -324,7 +354,7 @@ Page({
     if (this.isBatchBusy()) return;
     for (const id of this._selected.keys()) {
       const model = this._pricingModels.get(id);
-      if (model && (model.costChanged || model.ruleChanged || model.pendingSave || model.saving)) {
+      if (model && (hasPendingEdits(model) || model.saving)) {
         try { await this.saveCardPricing(id); } catch (_) { return; }
       }
     }
@@ -337,18 +367,28 @@ Page({
       success: async res => {
         if (!res.confirm || this.isBatchBusy()) return;
         this.setData({ deleting: true });
+        let deleted = 0;
         try {
-          await draft.batchDelete(items);
+          for (let index = 0; index < items.length; index += 100) {
+            const batch = items.slice(index, index + 100);
+            await draft.batchDelete(batch, this.data.box);
+            deleted += batch.length;
+          }
           wx.showToast({ title: '草稿已删除', icon: 'success' });
           this.setData({ deleting: false });
           await this.reload();
         } catch (error) {
-          wx.showModal({ title: '删除失败', content: getErrorMessage(error, '草稿未删除，请刷新后重试'), showCancel: false });
+          if (deleted && !this._unloaded) {
+            this.setData({ deleting: false });
+            await this.reload();
+          }
+          wx.showModal({ title: deleted ? '已删除 ' + deleted + ' 份' : '删除失败',
+            content: getErrorMessage(error, '剩余草稿未删除，请刷新后重试'), showCancel: false });
         } finally { if (!this._unloaded) this.setData({ deleting: false }); }
       } });
   },
   async createProduct() {
-    if (this.isBatchBusy()) return;
+    if (this.data.box || this.isBatchBusy()) return;
     try { await this.flushPricingChanges(); } catch (_) { return; }
     if (this._unloaded) return;
     const url = this.data.sessionId && auth.isAdmin()

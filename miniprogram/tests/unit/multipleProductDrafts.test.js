@@ -306,21 +306,22 @@ test('商品已经保存成功后再点提交复用成功结果，不重复创�
   assert.equal(env.requests.filter(row => row[1] === '/product-submissions/v2').length, 1);
 });
 
-function draftBox({ list, summary, remove, publish, pricingLoad, pricingSave } = {}) {
+function draftBox({ list, summary, remove, publish, pricingLoad, pricingSave, options = {} } = {}) {
   let definition;
   const modals = [], routes = [];
   const draft = require('../../utils/draft');
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../pages/productDrafts/index.js'), 'utf8'), {
     Page: value => { definition = value; }, console,
-    wx: { showModal: value => modals.push(value), showToast() {}, navigateTo: value => routes.push(value) },
+    wx: { showModal: value => modals.push(value), showToast() {}, setNavigationBarTitle() {}, navigateTo: value => routes.push(value) },
     require(name) {
-      if (name.endsWith('/auth')) return { ensureAuthenticated: async () => {}, isAdmin: () => true, isStallManager: () => false };
+      if (name.endsWith('/auth')) return { ensureAuthenticated: async () => {}, canAccessMenu: () => true, isAdmin: () => true, isStallManager: () => false };
       if (name.endsWith('/error')) return require('../../utils/error');
       if (name.endsWith('/productDraftPublisher')) return { publishDraft: publish || (async () => ({ product: { id: 'new-product' } })) };
-      if (name.endsWith('/productDraftPricing')) return { createDraftPricingEditor: () => ({
+      if (name.endsWith('/productDraftPricing')) return { quickDraftFields: require('../../pages/productDrafts/productDraftPricing').quickDraftFields, createDraftPricingEditor: () => ({
         resetRules() {},
         load: pricingLoad || (async row => ({ record: { ...row, draftData: {} }, rules: [{ id: '30', name: '测试规则' }],
-          costInput: '', mixedCosts: false, ruleId: '30', ruleName: '测试规则', revision: 0 })),
+          costInput: '', mixedCosts: false, articleNo: '', priceInput: '', priceEditable: true,
+          ruleId: '30', ruleName: '测试规则', revision: 0 })),
         save: pricingSave || (async (model, changes) => {
           model.record = { ...model.record, version: Number(model.record.version) + 1,
             draftData: { ...model.record.draftData, costPrice: changes.costInput } };
@@ -331,9 +332,35 @@ function draftBox({ list, summary, remove, publish, pricingLoad, pricingSave } =
     }
   });
   const page = { ...definition, data: structuredClone(definition.data), setData(patch) { Object.assign(this.data, patch); } };
-  page.onLoad({});page.data.authorized = true;
+  page.onLoad(options);page.data.authorized = true;
   return { page, modals, routes };
 }
+
+test('公共草稿箱打开原稿，隐藏新增及单卡发布，并能分批删除超过百份的全选结果', async () => {
+  const batches = [], published = [];
+  const items = Array.from({ length: 104 }, (_, index) => ({ id: String(index + 1), version: 1, box: 'public', draftType: 'create' }));
+  const env = draftBox({ options: { box: 'public' }, list: async ({ box, page }) => {
+    assert.equal(box, 'public');
+    return { content: items.slice((page - 1) * 20, page * 20), hasNext: page * 20 < items.length };
+  }, summary: async ({ box }) => {
+    assert.equal(box, 'public'); return { total: items.length, unlimited: true };
+  }, remove: async (rows, box) => { assert.equal(box, 'public'); batches.push(rows.length); },
+  publish: async item => { published.push(item); return {}; } });
+  await env.page.reload();
+  const event={ currentTarget: { dataset: { id: '1' } } };
+  await env.page.createProduct();
+  await env.page.publishOne(event);
+  assert.equal(env.routes.length, 0);
+  assert.equal(published.length, 0);
+  await env.page.openDraft(event);
+  assert.equal(env.routes[0].url, '/pages/admin/admin?draftId=1&box=public');
+  env.page.toggleSelectMode();
+  await env.page.toggleSelectAll();
+  assert.equal(env.page.data.selectedCount, 104);
+  await env.page.deleteSelected();
+  await env.modals[0].success({ confirm: true });
+  assert.deepEqual(batches, [100,4]);
+});
 
 test('草稿箱延迟旧查询不能覆盖新筛选，错误和空列表分别显示', async () => {
   let resolveOld, calls = 0;
