@@ -10,9 +10,23 @@ const TYPES = [
   { value: 'live_create', label: '直播新增' }, { value: 'live_edit', label: '直播编辑' }
 ];
 const SORT_ORDERS = [
+  { value: 'source', label: '一手顺序' },
   { value: 'desc', label: '创建时间倒序' },
   { value: 'asc', label: '创建时间正序' }
 ];
+
+function compareSourceOrder(a, b) {
+  const leftStall = a.importStall || '';
+  const rightStall = b.importStall || '';
+  if (leftStall !== rightStall) {
+    if (!leftStall) return 1;
+    if (!rightStall) return -1;
+    return leftStall < rightStall ? -1 : 1;
+  }
+  const position = (a.importPosition ?? Infinity) - (b.importPosition ?? Infinity);
+  const created = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+  return position || created || a.id.length - b.id.length || a.id.localeCompare(b.id);
+}
 
 function hasPendingEdits(model) {
   return model.costChanged || model.ruleChanged || model.articleChanged || model.priceChanged || model.pendingSave;
@@ -20,7 +34,7 @@ function hasPendingEdits(model) {
 
 Page({
   data: { types: TYPES, typeIndex: 0, keyword: '', sessionId: '', box: '', items: [], total: 0, limit: 100,
-    sortOrders: SORT_ORDERS, sortIndex: 0,
+    sortOrders: SORT_ORDERS, sortIndex: 0, importStall: '', stallChoices: ['全部档口'], stallIndex: 0,
     loading: false, refreshing: false, deleting: false, hasMore: false, error: '', moreError: '',
     selecting: false, selectedCount: 0, allSelected: false, selectingAll: false,
     publishing: false, publishProgress: '', authorized: false },
@@ -28,6 +42,7 @@ Page({
   onLoad(options) {
     this._page = 0; this._generation = 0; this._selected = new Map();
     this._publishErrors = new Map();
+    this._sourceRows = new Map();
     this._pricingEditor = createDraftPricingEditor();
     this._pricingModels = new Map(); this._pricingLoads = new Map(); this._pricingSaves = new Map();
     const box = options.box === 'public' ? 'public' : '';
@@ -54,10 +69,16 @@ Page({
     if (!SORT_ORDERS[sortIndex] || sortIndex === this.data.sortIndex) return;
     return this.reload({ sortIndex });
   },
+  selectImportStall(e) {
+    if (!this.data.box || this.data.refreshing || this.isBatchBusy()) return;
+    const stallIndex = Number(e.detail.value);
+    if (!this.data.stallChoices[stallIndex] || stallIndex === this.data.stallIndex) return;
+    return this.reload({ importStall: stallIndex ? this.data.stallChoices[stallIndex] : '', stallIndex });
+  },
   clearSession() { if (this.isBatchBusy()) return; this.setData({ sessionId: '' }); this.reload(); },
   isBatchBusy() { return this.data.deleting || this.data.publishing || this.data.selectingAll; },
 
-  async reload({ sortIndex } = {}) {
+  async reload({ sortIndex, importStall, stallIndex } = {}) {
     if (!this.data.authorized || this.isBatchBusy()) return;
     try { await this.flushPricingChanges(); }
     catch (_) { return; }
@@ -66,11 +87,17 @@ Page({
     this._pricingModels.clear(); this._pricingLoads.clear();
     this._generation++;
     this._page = 0; this._selected.clear(); this._publishErrors.clear();
-    this.setData({ sortIndex: sortIndex ?? this.data.sortIndex, items: [], selectedCount: 0, allSelected: false, hasMore: false,
+    this._sourceRows.clear();
+    this.setData({ sortIndex: sortIndex ?? this.data.sortIndex, importStall: importStall ?? this.data.importStall,
+      stallIndex: stallIndex ?? this.data.stallIndex, items: [], selectedCount: 0, allSelected: false, hasMore: false,
       error: '', moreError: '', refreshing: true });
     const generation = this._generation;
-    const count = draft.summary({ sessionId: this.data.sessionId, box: this.data.box }).then(value => {
-      if (!this._unloaded && generation === this._generation) this.setData({ total: Number(value.total), limit: value.limit ?? null });
+    const count = this.loadSummary().then(value => {
+      if (this._unloaded || generation !== this._generation) return;
+      const stalls = [...(value.importStalls || [])];
+      if (this.data.importStall && !stalls.includes(this.data.importStall)) stalls.push(this.data.importStall);
+      this.setData({ total: Number(value.total), limit: value.limit ?? null, stallChoices: ['全部档口', ...stalls],
+        stallIndex: this.data.importStall ? stalls.indexOf(this.data.importStall) + 1 : 0 });
     }).catch(error => {
       if (!this._unloaded && generation === this._generation) this.setData({ error: getErrorMessage(error, '读取草稿数量失败，请重试') });
     });
@@ -78,12 +105,18 @@ Page({
     if (!this._unloaded && generation === this._generation) this.setData({ refreshing: false });
   },
 
+  loadSummary() {
+    return draft.summary({ sessionId: this.data.sessionId, box: this.data.box,
+      ...(this.data.importStall ? { importStall: this.data.importStall } : {}) });
+  },
+
   async fetchPage(page, generation) {
     this.setData({ loading: true, moreError: '' });
     try {
       const value = await draft.list({ page, size: 20, keyword: this.data.keyword.trim(),
         draftType: this.data.types[this.data.typeIndex].value, sessionId: this.data.sessionId, box: this.data.box,
-        ...(this.data.box ? { sortOrder: SORT_ORDERS[this.data.sortIndex].value } : {}) });
+        ...(this.data.box ? { sortOrder: SORT_ORDERS[this.data.sortIndex].value } : {}),
+        ...(this.data.importStall ? { importStall: this.data.importStall } : {}) });
       if (this._unloaded || generation !== this._generation) return;
       const rows = (value.content || []).map(item => ({ ...item, id: String(item.id),
         typeLabel: (TYPES.find(type => type.value === item.draftType) || {}).label || '历史草稿',
@@ -91,6 +124,9 @@ Page({
         stallsText: ((item.summary || {}).stalls || []).map(stall => stall.name).join('、'),
         warningText: [this._publishErrors.get(String(item.id)), ...(item.warnings || [])].filter(Boolean).join('；'),
         pricing: { loading: true, ready: false, costInput: '', articleNo: item.summary?.articleNo || '', ruleName: '加载中…', rules: [] } }));
+      if (this.data.box) rows.forEach(({ id, title, importStall, importPosition, createdAt }) => {
+        this._sourceRows.set(id, { id, title, importStall, importPosition, createdAt });
+      });
       const merged = page === 1 ? rows : this.data.items.concat(rows);
       this._page = page;
       this.setData({ items: merged.filter((row, i, all) => all.findIndex(item => item.id === row.id) === i),
@@ -281,8 +317,12 @@ Page({
   },
   async publishSelected() {
     if (this.isBatchBusy() || this.data.loading || !this.data.authorized || !this._selected.size) return;
-    const selected = [...this._selected].map(([id, version]) => ({ id, version,
-      title: (this.data.items.find(item => item.id === id) || {}).title || '商品草稿' }));
+    const selected = [...this._selected].map(([id, version]) => {
+      const source = this._sourceRows.get(id);
+      const title = source?.title || this.data.items.find(item => item.id === id)?.title || '商品草稿';
+      return { ...source, id, version, title };
+    });
+    if (this.data.box) selected.sort((a, b) => compareSourceOrder(b, a));
     return this.publishItems(selected);
   },
   publishOne(e) {
@@ -311,12 +351,14 @@ Page({
           const message = getErrorMessage(error, '发布失败，请重试');
           failures.push(item.title + '：' + message);
           this._publishErrors.set(item.id, '发布失败：' + message);
+          if (this.data.box) break;
           continue;
         }
         succeeded++;
         this._selected.delete(item.id);
         this._publishErrors.delete(item.id);
         this._pricingModels.delete(item.id);
+        this._sourceRows.delete(item.id);
         if (this._unloaded) break;
         this.setData({ items: this.data.items.filter(row => row.id !== item.id), total: Math.max(0, this.data.total - 1) });
         this.syncSelection();
@@ -330,13 +372,13 @@ Page({
       this._page = 0;
       await this.fetchPage(1, this._generation);
       try {
-        const count = await draft.summary({ sessionId: this.data.sessionId, box: this.data.box });
+        const count = await this.loadSummary();
         if (!this._unloaded) this.setData({ total: Number(count.total), limit: count.limit ?? null });
       } catch (error) { console.warn('刷新草稿数量失败:', error); }
       if (this._unloaded) return;
       if (failures.length) wx.showModal({ title: '已发布 ' + succeeded + ' 份，失败 ' + failures.length + ' 份',
         content: failures.slice(0, 5).join('\n') + (failures.length > 5 ? '\n其余失败原因可在草稿列表查看。' : '')
-          + '\n失败草稿已保留，可继续编辑或重试。', showCancel: false });
+          + (this.data.box ? '\n已暂停发布以保留一手顺序。处理失败草稿后，可继续发布剩余草稿。' : '\n失败草稿已保留，可继续编辑或重试。'), showCancel: false });
       else wx.showToast({ title: '已发布 ' + succeeded + ' 份商品', icon: 'success' });
     } finally { if (!this._unloaded) this.setData({ publishing: false, publishProgress: '' }); }
   },

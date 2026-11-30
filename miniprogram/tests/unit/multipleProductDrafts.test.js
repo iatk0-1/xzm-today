@@ -362,30 +362,60 @@ test('公共草稿箱打开原稿，隐藏新增及单卡发布，并能分批�
   assert.deepEqual(batches, [100,4]);
 });
 
-test('公共草稿箱默认倒序，切换正序后从首页重新加载并沿用到下一页', async () => {
+test('公共草稿箱默认一手顺序，档口筛选与创建时间排序沿用到下一页', async () => {
   const queries = [];
   const env = draftBox({ options: { box: 'public' }, list: async query => {
     queries.push(query);
     const id = query.sortOrder === 'desc' ? 3 : query.page;
     return { content: [{ id: String(id), draftType: 'create' }], hasNext: query.page === 1 };
-  } });
+  }, summary: async () => ({ total: 2, importStalls: ['sliver', 'oker.'] }) });
   await env.page.reload();
-  assert.equal(env.page.data.items[0].id, '3');
+  assert.equal(env.page.data.items[0].id, '1');
+  assert.equal(queries[0].sortOrder, 'source');
 
   env.page.setData({ keyword: '棉袄', typeIndex: 1 });
-  await env.page.selectSortOrder({ detail: { value: '1' } });
-  assert.equal(env.page.data.sortIndex, 1);
+  await env.page.selectImportStall({ detail: { value: '1' } });
+  await env.page.selectSortOrder({ detail: { value: '2' } });
+  assert.equal(env.page.data.sortIndex, 2);
   assert.deepEqual(Array.from(env.page.data.items, item => item.id), ['1']);
   await env.page.loadMore();
   assert.deepEqual(Array.from(env.page.data.items, item => item.id), ['1', '2']);
-  assert.deepEqual(queries.map(({ page, sortOrder }) => [page, sortOrder]), [[1, 'desc'], [1, 'asc'], [2, 'asc']]);
-  assert.equal(queries[2].keyword, '棉袄');
-  assert.equal(queries[2].draftType, 'create');
+  assert.deepEqual(queries.map(({ page, sortOrder, importStall }) => [page, sortOrder, importStall]),
+    [[1, 'source', undefined], [1, 'source', 'sliver'], [1, 'asc', 'sliver'], [2, 'asc', 'sliver']]);
+  assert.equal(queries[3].keyword, '棉袄');
+  assert.equal(queries[3].draftType, 'create');
 
-  await env.page.selectSortOrder({ detail: { value: '0' } });
+  await env.page.selectSortOrder({ detail: { value: '1' } });
   assert.equal(env.page.data.items[0].id, '3');
   assert.equal(queries.at(-1).page, 1);
   assert.equal(queries.at(-1).sortOrder, 'desc');
+});
+
+test('公共草稿不受勾选和显示顺序影响，倒序发布，失败后从原位置继续', async () => {
+  const rows = [1, 2, 3, 4].map(position => ({ id: String(position), version: 1, title: '草稿' + position,
+    draftType: 'create', importStall: 'sliver', importPosition: position }));
+  const submitted = [];
+  let failed = false;
+  const env = draftBox({ options: { box: 'public' }, list: async ({ page }) => ({
+    content: rows.slice((page - 1) * 2, page * 2), hasNext: page * 2 < rows.length
+  }), publish: async item => {
+    submitted.push(item.id);
+    assert.equal(item.box, 'public');
+    if (item.id === '3' && !failed) { failed = true; throw new Error('待核对'); }
+    rows.splice(rows.findIndex(row => row.id === item.id), 1);
+    return { product: { id: item.id } };
+  } });
+  await env.page.reload();
+  env.page.toggleSelectMode();
+  env.page.toggleSelect({ currentTarget: { dataset: { id: '1' } } });
+  await env.page.toggleSelectAll();
+  await env.page.publishSelected();
+  assert.deepEqual(submitted, ['4', '3']);
+  assert.equal(env.page.data.selectedCount, 3);
+  assert.match(env.modals[0].content, /已暂停发布/);
+  await env.page.publishSelected();
+  assert.deepEqual(submitted, ['4', '3', '3', '2', '1']);
+  assert.equal(env.page.data.selectedCount, 0);
 });
 
 test('草稿箱延迟旧查询不能覆盖新筛选，错误和空列表分别显示', async () => {
