@@ -331,6 +331,23 @@ for (const type of ['lookbook', 'detail']) {
   });
 }
 
+test('一手旧草稿恢复时移除横滑图中重复的尺码和成分图并保留 SKU 图片', () => {
+  const { page } = harness('../../pages/admin/admin.js');
+  const sizeChart = 'https://example.com/size.jpg';
+  const composition = 'https://example.com/composition.jpg';
+  const detail = 'https://example.com/detail.jpg';
+  const color = 'https://example.com/color.jpg';
+  page.restoreDraft({
+    lookbookImgs: [sizeChart, composition],
+    detailImgs: [detail, sizeChart, composition],
+    skuList: [{ color: '蓝色', size: 'M', image: color }, { color: '白色', size: 'M', image: '' }],
+    yishouSource: { sizeChartImages: [sizeChart], compositionImages: [composition] }
+  });
+  assert.deepEqual(page.collectDraftData().lookbookImgs, [sizeChart, composition]);
+  assert.deepEqual(page.collectDraftData().detailImgs, [detail]);
+  assert.deepEqual(Array.from(page.collectDraftData().skuList, sku => sku.image), [color, '']);
+});
+
 test('视频封面固定首位，普通图片删除和排序不取消勾选，删除视频同时清空封面并释放首位', async () => {
   const { page } = harness('../../pages/admin/admin.js');
   await page.onLoad({});

@@ -298,11 +298,9 @@
             <view class="mini-field">
               <text class="mini-field-label">图片</text>
               <view class="mini-img-upload" bindtap="uploadSkuImage" data-index="{{index}}">
-                <image wx:if="{{item.image && item.image !== ''}}" src="{{item.image}}" mode="aspectFill" catchtap="previewSkuImage" data-index="{{index}}"></image>
-                <text wx:elif="{{item.image === ''}}" class="img-lost-text">丢失</text>
+                <image wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFill" catchtap="previewSkuImage" data-index="{{index}}"></image>
                 <text class="icon-plus" wx:else>+</text>
-                <view wx:if="{{item.image && item.image !== ''}}" class="mini-img-del" catchtap="removeSkuImage" data-index="{{index}}">×</view>
-                <view wx:elif="{{item.image === ''}}" class="mini-img-del" catchtap="removeSkuImage" data-index="{{index}}">×</view>
+                <view wx:if="{{item.image}}" class="mini-img-del" catchtap="removeSkuImage" data-index="{{index}}">×</view>
               </view>
             </view>
           </view>

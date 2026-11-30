@@ -2770,6 +2770,17 @@ const pageDefinition = {
       return { id: m.id || ('legacy_' + Date.now()), url: m.url || '', x: m.x || 0, y: m.y || 0 };
     });
 
+    var lookbookImgs = safeGet(draftData, 'lookbookImgs', []);
+    var detailImgs = safeGet(draftData, 'detailImgs', []);
+    var source = draftData.yishouSource;
+    if (source && Array.isArray(lookbookImgs) && Array.isArray(detailImgs)) {
+      var supplementalImages = new Set([
+        ...(source.sizeChartImages || []),
+        ...(source.compositionImages || [])
+      ]);
+      detailImgs = detailImgs.filter(url => !supplementalImages.has(url) || !lookbookImgs.includes(url));
+    }
+
     var restored = {
       title: safeGet(draftData, 'title', ''),
       articleNo: safeGet(draftData, 'articleNo', ''),
@@ -2792,8 +2803,8 @@ const pageDefinition = {
       autoShipment: safeGet(draftData, 'autoShipment', false) === true,
       sampleNotice: safeGet(draftData, 'sampleNotice', this._defaultSampleNotice || DEFAULT_SAMPLE_NOTICE),
       mediaList: mediaList,
-      lookbookImgs: safeGet(draftData, 'lookbookImgs', []),
-      detailImgs: safeGet(draftData, 'detailImgs', []),
+      lookbookImgs: lookbookImgs,
+      detailImgs: detailImgs,
       selectedStalls: safeGet(draftData, 'selectedStalls', []).slice(0, 1),
       selectedTags: safeGet(draftData, 'selectedTags', []),
       currentSizeCategoryId: safeGet(draftData, 'currentSizeCategoryId', data.currentSizeCategoryId),
