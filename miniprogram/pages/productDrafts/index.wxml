@@ -2,7 +2,11 @@
   <view class="draft-heading"><text class="subtitle">已保存 {{total}}{{box ? ' 份' : ' / ' + limit}} · 长期保留</text></view>
   <view class="search-row"><input value="{{keyword}}" disabled="{{deleting || publishing || selectingAll}}" placeholder="搜索商品标题" maxlength="200" bindinput="onKeywordInput" bindconfirm="search" confirm-type="search"/><button wx:if="{{keyword}}" class="clear" bindtap="clearSearch" disabled="{{deleting || publishing || selectingAll}}">×</button><button class="search-button" bindtap="search" disabled="{{deleting || publishing || selectingAll}}">搜索</button></view>
   <view class="filter-row">
-    <view class="filter-controls"><picker range="{{types}}" range-key="label" value="{{typeIndex}}" bindchange="selectType" disabled="{{deleting || publishing || selectingAll}}"><view class="filter">{{types[typeIndex].label}} ▾</view></picker><view wx:if="{{sessionId}}" class="session-filter" bindtap="clearSession">本场直播 ×</view></view>
+    <view class="filter-controls">
+      <picker range="{{types}}" range-key="label" value="{{typeIndex}}" bindchange="selectType" disabled="{{deleting || publishing || selectingAll}}"><view class="filter">{{types[typeIndex].label}} ▾</view></picker>
+      <picker wx:if="{{box}}" range="{{sortOrders}}" range-key="label" value="{{sortIndex}}" bindchange="selectSortOrder" disabled="{{refreshing || deleting || publishing || selectingAll}}"><view class="filter">{{sortOrders[sortIndex].label}} ▾</view></picker>
+      <view wx:if="{{sessionId}}" class="session-filter" bindtap="clearSession">本场直播 ×</view>
+    </view>
     <view class="filter-actions"><button class="text-button" bindtap="toggleSelectMode" disabled="{{deleting || publishing || selectingAll}}">{{selecting ? '完成' : '批量管理'}}</button><button wx:if="{{!box}}" class="text-button" bindtap="createProduct" disabled="{{deleting || publishing || selectingAll}}">＋ 新增商品</button></view>
   </view>
   <view wx:if="{{error}}" class="state"><text>{{error}}</text><button bindtap="reload">重新加载</button></view>

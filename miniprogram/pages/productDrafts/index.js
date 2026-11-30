@@ -9,6 +9,10 @@ const TYPES = [
   { value: 'edit', label: '普通编辑' }, { value: 'convert', label: '直播转普通' },
   { value: 'live_create', label: '直播新增' }, { value: 'live_edit', label: '直播编辑' }
 ];
+const SORT_ORDERS = [
+  { value: 'desc', label: '创建时间倒序' },
+  { value: 'asc', label: '创建时间正序' }
+];
 
 function hasPendingEdits(model) {
   return model.costChanged || model.ruleChanged || model.articleChanged || model.priceChanged || model.pendingSave;
@@ -16,6 +20,7 @@ function hasPendingEdits(model) {
 
 Page({
   data: { types: TYPES, typeIndex: 0, keyword: '', sessionId: '', box: '', items: [], total: 0, limit: 100,
+    sortOrders: SORT_ORDERS, sortIndex: 0,
     loading: false, refreshing: false, deleting: false, hasMore: false, error: '', moreError: '',
     selecting: false, selectedCount: 0, allSelected: false, selectingAll: false,
     publishing: false, publishProgress: '', authorized: false },
@@ -43,10 +48,16 @@ Page({
   search() { this.reload(); },
   clearSearch() { this.setData({ keyword: '' }); this.reload(); },
   selectType(e) { if (this.isBatchBusy()) return; this.setData({ typeIndex: Number(e.detail.value) }); this.reload(); },
+  selectSortOrder(e) {
+    if (!this.data.box || this.data.refreshing || this.isBatchBusy()) return;
+    const sortIndex = Number(e.detail.value);
+    if (!SORT_ORDERS[sortIndex] || sortIndex === this.data.sortIndex) return;
+    return this.reload({ sortIndex });
+  },
   clearSession() { if (this.isBatchBusy()) return; this.setData({ sessionId: '' }); this.reload(); },
   isBatchBusy() { return this.data.deleting || this.data.publishing || this.data.selectingAll; },
 
-  async reload() {
+  async reload({ sortIndex } = {}) {
     if (!this.data.authorized || this.isBatchBusy()) return;
     try { await this.flushPricingChanges(); }
     catch (_) { return; }
@@ -55,7 +66,8 @@ Page({
     this._pricingModels.clear(); this._pricingLoads.clear();
     this._generation++;
     this._page = 0; this._selected.clear(); this._publishErrors.clear();
-    this.setData({ items: [], selectedCount: 0, allSelected: false, error: '', moreError: '', refreshing: true });
+    this.setData({ sortIndex: sortIndex ?? this.data.sortIndex, items: [], selectedCount: 0, allSelected: false, hasMore: false,
+      error: '', moreError: '', refreshing: true });
     const generation = this._generation;
     const count = draft.summary({ sessionId: this.data.sessionId, box: this.data.box }).then(value => {
       if (!this._unloaded && generation === this._generation) this.setData({ total: Number(value.total), limit: value.limit ?? null });
@@ -70,7 +82,8 @@ Page({
     this.setData({ loading: true, moreError: '' });
     try {
       const value = await draft.list({ page, size: 20, keyword: this.data.keyword.trim(),
-        draftType: this.data.types[this.data.typeIndex].value, sessionId: this.data.sessionId, box: this.data.box });
+        draftType: this.data.types[this.data.typeIndex].value, sessionId: this.data.sessionId, box: this.data.box,
+        ...(this.data.box ? { sortOrder: SORT_ORDERS[this.data.sortIndex].value } : {}) });
       if (this._unloaded || generation !== this._generation) return;
       const rows = (value.content || []).map(item => ({ ...item, id: String(item.id),
         typeLabel: (TYPES.find(type => type.value === item.draftType) || {}).label || '历史草稿',

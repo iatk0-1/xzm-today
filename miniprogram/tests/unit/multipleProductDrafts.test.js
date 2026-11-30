@@ -362,6 +362,32 @@ test('公共草稿箱打开原稿，隐藏新增及单卡发布，并能分批�
   assert.deepEqual(batches, [100,4]);
 });
 
+test('公共草稿箱默认倒序，切换正序后从首页重新加载并沿用到下一页', async () => {
+  const queries = [];
+  const env = draftBox({ options: { box: 'public' }, list: async query => {
+    queries.push(query);
+    const id = query.sortOrder === 'desc' ? 3 : query.page;
+    return { content: [{ id: String(id), draftType: 'create' }], hasNext: query.page === 1 };
+  } });
+  await env.page.reload();
+  assert.equal(env.page.data.items[0].id, '3');
+
+  env.page.setData({ keyword: '棉袄', typeIndex: 1 });
+  await env.page.selectSortOrder({ detail: { value: '1' } });
+  assert.equal(env.page.data.sortIndex, 1);
+  assert.deepEqual(Array.from(env.page.data.items, item => item.id), ['1']);
+  await env.page.loadMore();
+  assert.deepEqual(Array.from(env.page.data.items, item => item.id), ['1', '2']);
+  assert.deepEqual(queries.map(({ page, sortOrder }) => [page, sortOrder]), [[1, 'desc'], [1, 'asc'], [2, 'asc']]);
+  assert.equal(queries[2].keyword, '棉袄');
+  assert.equal(queries[2].draftType, 'create');
+
+  await env.page.selectSortOrder({ detail: { value: '0' } });
+  assert.equal(env.page.data.items[0].id, '3');
+  assert.equal(queries.at(-1).page, 1);
+  assert.equal(queries.at(-1).sortOrder, 'desc');
+});
+
 test('草稿箱延迟旧查询不能覆盖新筛选，错误和空列表分别显示', async () => {
   let resolveOld, calls = 0;
   const env = draftBox({ list: () => ++calls === 1 ? new Promise(resolve => { resolveOld = resolve; })
