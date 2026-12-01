@@ -213,7 +213,7 @@
       send-message-img="{{customerServiceCard.image}}"
       send-message-path="/pages/orderDetail/orderDetail?id={{order.id}}&fromCustomerService=1">联系客服</button>
 
-    <view class="btn-solid" wx:if="{{canMyOrders && (order.status === 'pending')}}" bindtap="payOrder">立即支付</view>
+    <view class="btn-solid" wx:if="{{canMyOrders && order.status === 'pending' && !paymentExpired}}" bindtap="payOrder">立即支付</view>
     <view id="cancel-order-btn" class="btn-ghost" wx:if="{{canMyOrders && (order.status === 'pending')}}" bindtap="cancelOrder">取消订单</view>
 
     <view class="btn-solid" wx:if="{{canMyOrders && (order.canConfirmReceipt)}}" bindtap="confirmReceipt">确认收货</view>

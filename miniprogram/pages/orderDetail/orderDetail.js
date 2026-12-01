@@ -4,7 +4,7 @@ const pageSync = require('../../utils/pageSync');
 // miniprogram/pages/orderDetail/orderDetail.js
 const api = require('../../utils/api');
 const promotionDisplay = require('../../utils/skuPromotionDisplay');
-const { paymentTimeoutMinutes } = require('../../utils/orderPaymentTimeout');
+const paymentTimeout = require('../../utils/orderPaymentTimeout');
 const auth = require('../../utils/auth');
 const clipboard = require('../../utils/clipboard');
 const orderNavigation = require('../../utils/orderNavigation');
@@ -29,6 +29,7 @@ Page(pageSync.wrap({
     shippingSubscription: null,
     isLoading: true,
     countdownText: '',
+    paymentExpired: false,
     afterSaleRecords: [],
     shipments: [],       // 多个发货单（支持分批发货）
     logisticsTraceList: [],  // 多个发货单的物流轨迹
@@ -139,7 +140,7 @@ Page(pageSync.wrap({
         this.startCountdown(res.createdAt);
       } else {
         this.stopCountdown();
-        this.setData({ countdownText: '' });
+        this.setData({ countdownText: '', paymentExpired: false });
       }
     } catch (err) {
       if (showLoading) wx.hideLoading();
@@ -309,9 +310,7 @@ Page(pageSync.wrap({
   startCountdown: function(createdAt) {
     this.stopCountdown();
     if (this._orderDetailVisible === false) return;
-    const orderTime = parseDate(createdAt).getTime();
-    const timeout = paymentTimeoutMinutes(this.data && this.data.order) * 60 * 1000;
-    const deadline = orderTime + timeout;
+    const deadline = paymentTimeout.paymentDeadline(this.data.order, createdAt);
 
     // 立即计算一次
     if (this.updateCountdown(deadline) === false) return;
@@ -337,7 +336,9 @@ Page(pageSync.wrap({
 
     if (remaining <= 0) {
       // 已超时
-      this.setData({ countdownText: '订单已超时，将自动取消' });
+      const specialOffer = !!(this.data.order && this.data.order.specialOfferPaymentDeadline);
+      this.setData({ paymentExpired: specialOffer, countdownText: specialOffer
+        ? '支付时间已到，正在核对支付状态' : '订单已超时，将自动取消' });
       if (this.countdownTimer) clearInterval(this.countdownTimer);
       this.countdownTimer = null;
       const orderId = this.data.order && this.data.order.id;
@@ -350,20 +351,22 @@ Page(pageSync.wrap({
               || String(this.data.order.id) !== String(orderId) || this.data.order.status !== 'pending') return;
           this._timeoutRefreshKey = refreshKey;
           return this.loadOrderDetail(orderId, { silent: true });
-        }, 2000);
+        }, specialOffer ? 3500 : 2000);
       }
       return false;
     }
 
     // 计算剩余分钟和秒数
-    const minutes = Math.floor(remaining / 60000);
-    const seconds = Math.floor((remaining % 60000) / 1000);
+    const totalSeconds = Math.ceil(remaining / 1000);
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
 
     const minutesStr = minutes.toString().padStart(2, '0');
     const secondsStr = seconds.toString().padStart(2, '0');
 
     this.setData({
-      countdownText: `剩余支付时间：${minutesStr}:${secondsStr}`
+      countdownText: `剩余支付时间：${minutesStr}:${secondsStr}`,
+      paymentExpired: false
     });
   },
 
@@ -475,6 +478,8 @@ Page(pageSync.wrap({
 
   // 各种按钮的操作逻辑
   payOrder: async function() {
+    const order = this.data.order;
+    if (this.data.paymentExpired) return;
     try {
       await auth.ensureAuthenticated({ silent: true });
       const payRes = await api.post(`/orders/${this.data.order.id}/pay/wechat`);
@@ -497,7 +502,9 @@ Page(pageSync.wrap({
             this.loadOrderDetail(this.data.order.id);
           },
           fail: (err) => {
-            if (err.errMsg !== 'requestPayment:fail cancel') {
+            if (err.errMsg === 'requestPayment:fail cancel') {
+              if (order.specialOfferPaymentDeadline) paymentTimeout.showCancelledPayment(wx, api, order);
+            } else {
               wx.showModal({ title: '支付失败', content: getErrorMessage(err, '支付未完成，请在订单列表核对支付状态后继续支付'), showCancel: false });
             }
           }
@@ -623,18 +630,19 @@ Page(pageSync.wrap({
   },
 
   cancelOrder: async function() {
+    const order = this.data.order;
     wx.showModal({
       title: '取消订单',
-      content: '确定要取消该订单吗？取消后库存将释放',
+      content: await paymentTimeout.cancelOrderMessage(api, order),
       confirmColor: '#111111',
       success: async (res) => {
         if (res.confirm) {
           wx.showLoading({ title: '处理中...' });
           try {
-            await api.post(`/orders/${this.data.order.id}/cancel`);
+            await api.post(`/orders/${order.id}/cancel`);
             wx.hideLoading();
             wx.showToast({ title: '订单已取消', icon: 'success' });
-            this.loadOrderDetail(this.data.order.id);
+            this.loadOrderDetail(order.id);
           } catch (err) {
             wx.hideLoading();
             wx.showToast({ title: getErrorMessage(err, '操作失败'), icon: 'none' });

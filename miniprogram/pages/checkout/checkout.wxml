@@ -93,6 +93,7 @@
       <text class="sum-label">{{quickOrderMode ? '应付运费' : '合计'}}</text>
       <text class="sum-value total-val">{{quickOrderMode ? (shippingReady ? (shippingFee === '0.00' ? '无需支付' : '￥' + shippingFee) : '待计算') : (goodsQuoteReady ? '￥' + totalPrice : '待计算')}}</text>
     </view>
+    <view class="shipping-hint" wx:if="{{specialOffer && goodsQuoteReady && !orderCreated && (!quickOrderMode || shippingFee !== '0.00')}}">订单含特价商品，下单后请在30秒内付款，未支付取消会记录跑单。</view>
   </view>
 
   <view class="bottom-pay-bar">

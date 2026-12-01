@@ -101,3 +101,16 @@ test('超时核对请求在后台返回时不重启计时器', async () => {
   assert.equal(env.timeouts.size, 0);
   assert.deepEqual(env.loading, []);
 });
+
+test('特价订单以服务端30秒截止时间为准，超时时收起支付入口', () => {
+  const env = setup();
+  env.page.data.order = {
+    ...env.order, createdAt: new Date().toISOString(),
+    specialOfferPaymentDeadline: new Date(Date.now() - 1000).toISOString(),
+    items: [{ readyStockQty: 1 }]
+  };
+  env.page.startCountdown(env.page.data.order.createdAt);
+  assert.equal(env.page.data.paymentExpired, true);
+  assert.match(env.page.data.countdownText, /正在核对支付状态/);
+  assert.equal(env.intervals.size, 0);
+});

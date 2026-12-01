@@ -10,6 +10,7 @@ const orderNavigation = require('../../utils/orderNavigation');
 const customerServiceOrder = require('../../utils/customerServiceOrder');
 const customerServiceNavigation = require('../../utils/customerServiceNavigation');
 const afterSaleEligibility = require('../../utils/afterSaleEligibility');
+const paymentTimeout = require('../../utils/orderPaymentTimeout');
 
 // 状态映射（前端中文 -> 后端英文）
 const STATUS_MAP = {
@@ -246,6 +247,7 @@ Page(pageSync.wrap({
   // 立即支付
   payOrder: async function(e) {
     const orderId = e.currentTarget.dataset.id;
+    const order = this.data.orders.find(item => String(item.id) === String(orderId));
     try {
       const payRes = await api.post(`/orders/${orderId}/pay/wechat`);
       if (payRes && payRes.paid === true) {
@@ -267,7 +269,11 @@ Page(pageSync.wrap({
             this.refreshOrder(orderId);
           },
           fail: (err) => {
-            if (err.errMsg !== 'requestPayment:fail cancel') {
+            if (err.errMsg === 'requestPayment:fail cancel') {
+              if (order && order.specialOfferPaymentDeadline) {
+                paymentTimeout.showCancelledPayment(wx, api, order, () => this.refreshOrder(orderId));
+              }
+            } else {
               wx.showModal({ title: '支付失败', content: getErrorMessage(err, '支付未完成，请在订单列表核对支付状态后继续支付'), showCancel: false });
             }
           }
@@ -281,10 +287,11 @@ Page(pageSync.wrap({
   // 取消订单
   cancelOrder: async function(e) {
     const orderId = e.currentTarget.dataset.id;
+    const order = this.data.orders.find(item => String(item.id) === String(orderId));
 
     wx.showModal({
       title: '取消订单',
-      content: '确定要取消该订单吗？取消后库存将释放',
+      content: await paymentTimeout.cancelOrderMessage(api, order),
       confirmColor: '#111111',
       success: async (res) => {
         if (res.confirm) {

@@ -16,7 +16,7 @@ Page({
     checkoutDisplayItems: [],
     totalPrice: '0.00',
     goodsAmount: '0.00', shippingFee: '0.00', itemQuantity: 0,
-    originalGoodsAmount: '0.00', discountAmount: '0.00', promotionRows: [], goodsQuoteReady: false,
+    originalGoodsAmount: '0.00', discountAmount: '0.00', promotionRows: [], goodsQuoteReady: false, specialOffer: false,
     promotionExpanded: false,
     shippingReady: false, shippingLoading: false, shippingError: '',
     shippingAllowed: false, showShippingTip: false,
@@ -70,7 +70,8 @@ Page({
       const items = [{ id: 'quick', name: product.name, coverUrl: product.coverUrl,
         selectedColor: product.spec, selectedSize: product.size, count: 1, readyStockQty: 1 }];
       this.setData({ checkoutItems: items, checkoutDisplayItems: items, itemQuantity: 1,
-        quickPreview: !!product.preview, shippingSubscription: product.subscription, goodsQuoteReady: true });
+        quickPreview: !!product.preview, shippingSubscription: product.subscription, goodsQuoteReady: true,
+        specialOffer: product.specialOffer === true });
       require('../../utils/quickOrder').flushSubscriptions(api, wx);
       await this.refreshShippingQuote();
     } catch (error) {
@@ -315,6 +316,7 @@ Page({
         this._checkoutReadyStock = snapshot;
         this._matchReadyStockOnLoad = false;
         this.recalculateGoods();
+        this.setData({ specialOffer: quote.specialOffer === true });
       }
       const fee = Number(shipping && shipping.shippingFee || 0);
       if (!Number.isFinite(fee) || fee < 0) throw new Error('运费计算结果无效，请重试');
@@ -391,10 +393,11 @@ Page({
   finishQuickOrder: async function(subscription) {
     this.setData({ submitting: true });
     let orderId;
+    let order;
     try {
       const grant = await subscription;
       const address = this.data.address;
-      const order = await api.post('/quick-orders/' + encodeURIComponent(this._quickToken) + '/orders', {
+      order = await api.post('/quick-orders/' + encodeURIComponent(this._quickToken) + '/orders', {
         recipientName: address.recipient, recipientPhone: address.phone, recipientProvince: address.province,
         recipientCity: address.city, recipientDistrict: address.district, recipientDetail: address.detail,
         expectedShippingFee: this.data.shippingFee
@@ -414,6 +417,15 @@ Page({
       } else wx.showToast({ title: '下单成功', icon: 'success' });
       wx.redirectTo({ url: '/pages/orderDetail/orderDetail?id=' + orderId });
     } catch (error) {
+      if (order && order.specialOfferPaymentDeadline && error.errMsg === 'requestPayment:fail cancel') {
+        await paymentTimeout.showCancelledPayment(wx, api, order,
+          () => wx.redirectTo({ url: '/pages/orderDetail/orderDetail?id=' + orderId }));
+        return;
+      }
+      if (error && error.code === 'SPECIAL_OFFER_FROZEN') {
+        wx.showModal({ title: '特价商品购买权已冻结', content: getErrorMessage(error), showCancel: false });
+        return;
+      }
       wx.showModal({ title: orderId ? '请核对订单状态' : '下单未完成',
         content: getErrorMessage(error, orderId ? '运费支付未完成，请进入订单继续处理' : '请重新核对运费后重试'), showCancel: false,
         success: () => { if (orderId) wx.redirectTo({ url: '/pages/orderDetail/orderDetail?id=' + orderId }); } });
@@ -530,9 +542,10 @@ Page({
               wx.reLaunch({ url: '/pages/index/index' });
             }, 1500);
           },
-          fail: (err) => {
+          fail: async (err) => {
             if (err.errMsg === 'requestPayment:fail cancel') {
-              wx.showModal({ title: '支付已取消', content: paymentTimeout.cancelPaymentMessage(orderRes), showCancel: false });
+              await paymentTimeout.showCancelledPayment(wx, api, orderRes, orderRes.specialOfferPaymentDeadline
+                ? () => wx.redirectTo({ url: '/pages/orderDetail/orderDetail?id=' + orderId }) : undefined);
             } else {
               wx.showModal({
                 title: '支付失败',
@@ -554,6 +567,10 @@ Page({
     } catch (err) {
       wx.hideLoading();
       console.error('订单创建失败:', err);
+      if (err && err.code === 'SPECIAL_OFFER_FROZEN') {
+        wx.showModal({ title: '特价商品购买权已冻结', content: getErrorMessage(err), showCancel: false });
+        return;
+      }
       if (err && err.code === 'SHIPPING_FEE_CHANGED') {
         await this.refreshShippingQuote();
         wx.showModal({ title: '运费已更新',
