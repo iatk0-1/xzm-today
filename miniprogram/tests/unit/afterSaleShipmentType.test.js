@@ -124,9 +124,9 @@ test('全部已发商品只允许退货退款，当前发货信息缺失时阻�
   assert.match(toasts.at(-1), /发货信息缺失/);
 });
 
-test('历史待发货订单已退款一件后，用户只能对剩余一件申请仅退款', async () => {
+test('备货中的订单已退款一件后，未备货数量不会重复扣减', async () => {
   getHandler = url => url.startsWith('/orders/')
-    ? { status: 'paid', items: [{ id: '23', qty: 2, shippedQty: 0, salePrice: '0.01' }] }
+    ? { status: 'stocking', items: [{ id: '23', qty: 2, unpreparedQty: 1, salePrice: '0.01' }] }
     : { items: [{ status: 'refunded', items: [{ orderItemId: '23', status: 'refunded', qty: 1,
       shippedQty: 0, unshippedQty: 1, refundAmount: '0.01', afterSaleType: 'refund' }] }] };
   const application = page(applyConfig);
@@ -134,13 +134,20 @@ test('历史待发货订单已退款一件后，用户只能对剩余一件申�
   assert.deepEqual(application.data.splitItems.map(item => [item.type, item.qty]), [['refund', 1]]);
 });
 
-test('部分发货的用户申请页按已发和未发拆分售后类型', async () => {
+test('只展示未备货商品，同一规格的数量上限按未备货件数', async () => {
   getHandler = url => url.startsWith('/orders/')
-    ? { status: 'partial_shipped', items: [{ id: '23', qty: 3, shippedQty: 1, salePrice: '0.01' }] }
+    ? { status: 'stocking', items: [
+      { id: '23', qty: 3, unpreparedQty: 2, salePrice: '10.00' },
+      { id: '24', qty: 1, unpreparedQty: 0, salePrice: '10.00' }
+    ] }
     : { items: [] };
   const application = page(applyConfig);
   await application.loadOrderDetail('10');
-  assert.deepEqual(application.data.splitItems.map(item => [item.type, item.qty]), [['return_refund', 1], ['refund', 2]]);
+  assert.deepEqual(application.data.splitItems.map(item => [item.orderItemId, item.type, item.qty, item.maxRefundAmount]),
+    [['23', 'refund', 2, 20]]);
+  application.toggleSelectAll();
+  application.increaseRefundQty({ currentTarget: { dataset: { index: 0 } } });
+  assert.equal(application.data.selectedItems[0].selectedQty, '2');
 });
 
 
@@ -149,7 +156,7 @@ test('优惠订单没有人工改价版本，也必须按优惠成交额而不�
   getHandler = url => {
     reads.push(url);
     if (url.endsWith('/pricing')) return { promotions: { discountAmount: 15 }, items: [{ orderItemId: '23', settlementAmount: '85.00' }] };
-    if (url.startsWith('/orders/')) return { status: 'paid', priceRevision: 0, promotionDiscount: '15.00', items: [{ id: '23', qty: 1, shippedQty: 0, salePrice: '100.00' }] };
+    if (url.startsWith('/orders/')) return { status: 'stocking', priceRevision: 0, promotionDiscount: '15.00', items: [{ id: '23', qty: 1, unpreparedQty: 1, salePrice: '100.00' }] };
     return { items: [] };
   };
   const application = page(applyConfig);await application.loadOrderDetail('10');
@@ -162,13 +169,13 @@ test('优惠订单没有人工改价版本，也必须按优惠成交额而不�
 test('优惠后均摊单价含半分时，部分退款后的最后一件按剩余成交额82.60元申请', async () => {
   getHandler = url => {
     if (url.endsWith('/pricing')) return { items: [{ orderItemId: '23', settlementAmount: '165.21' }] };
-    if (url.startsWith('/orders/')) return { status: 'partial_shipped', priceRevision: 0, promotionDiscount: '43.45', items: [{ id: '23', qty: 2, shippedQty: 1, salePrice: '99.99' }] };
+    if (url.startsWith('/orders/')) return { status: 'stocking', priceRevision: 0, promotionDiscount: '43.45', items: [{ id: '23', qty: 2, unpreparedQty: 1, salePrice: '99.99' }] };
     return { items: [{ status: 'refunded', items: [{ orderItemId: '23', status: 'refunded', qty: 1,
       shippedQty: 0, unshippedQty: 1, refundAmount: '82.61', afterSaleType: 'refund' }] }] };
   };
   const application = page(applyConfig);await application.loadOrderDetail('10');
   assert.equal(application.data.splitItems.length, 1);
-  assert.equal(application.data.splitItems[0].type, 'return_refund');
+  assert.equal(application.data.splitItems[0].type, 'refund');
   assert.equal(application.data.splitItems[0].maxRefundAmount, 82.60);
 });
 

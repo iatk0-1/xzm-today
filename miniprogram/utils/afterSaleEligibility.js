@@ -1,18 +1,20 @@
 const EXHAUSTED_MESSAGE = '售后次数已用尽，请联系客服协商处理';
 const SHIPPED_MESSAGE = '订单已发货，无法申请售后，请联系客服协商处理';
-const ALLOWED_STATUSES = ['stocking', 'paid', 'partial_shipped'];
+const STOCKING_ONLY_MESSAGE = '只有备货中的订单可以申请售后，请联系客服协商处理';
+const QUICK_ORDER_MESSAGE = '快捷开单的售后请联系客服，由商家协商处理';
 
 function applicationState(order) {
-  const visible = !!order && ALLOWED_STATUSES.includes(order.status);
+  const visible = !!order && order.status === 'stocking' && !order.quickOrder;
   const count = Number(order && order.afterSaleSummary && order.afterSaleSummary.applicationCount) || 0;
   return { afterSaleVisible: visible, afterSaleExhausted: count >= 2 };
 }
 
 function blockedMessage(order) {
+  if (order && order.quickOrder) return QUICK_ORDER_MESSAGE;
   const state = applicationState(order);
   if (!state.afterSaleVisible) {
     return order && ['shipped', 'completed'].includes(order.status)
-      ? SHIPPED_MESSAGE : '该订单状态无法申请售后';
+      ? SHIPPED_MESSAGE : STOCKING_ONLY_MESSAGE;
   }
   return state.afterSaleExhausted ? EXHAUSTED_MESSAGE : '';
 }

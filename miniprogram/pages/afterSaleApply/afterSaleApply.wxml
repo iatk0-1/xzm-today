@@ -20,13 +20,12 @@
         {{selectedItems.length === splitItems.length && splitItems.length > 0 ? '取消全选' : '全选'}}<view class="select-all-circle {{selectedItems.length === splitItems.length && splitItems.length > 0 ? 'checked' : ''}}"><text wx:if="{{selectedItems.length === splitItems.length && splitItems.length > 0}}">✓</text></view>
       </view>
     </view>
-    <view class="after-sale-type-tip">未发货仅退款；已发货退货退款。
-部分发货按已发、未发分别申请。</view>
+    <view class="after-sale-type-tip">只有未备货的商品可以申请仅退款。</view>
     <view class="split-items-list">
       <view
         class="split-item {{item.selected ? 'selected' : ''}}"
         wx:for="{{splitItems}}"
-        wx:key="itemKey"
+        wx:key="orderItemId"
         bindtap="toggleSelectItem"
         data-index="{{index}}">
 
@@ -52,8 +51,8 @@
             <!-- 普通商品 -->
             <text wx:else>{{item.skuSpec}} / {{item.skuSize}}</text>
           </view>
-            <view class="goods-status"><text>{{item.displayStatus}}</text><text>· 可申请 {{item.qty}} 件</text></view>
-            <view class="after-sale-type-tag">{{item.type === 'refund' ? '仅退款' : '退货退款'}}</view>
+            <view class="goods-status"><text>未备货</text><text>· 可申请 {{item.qty}} 件</text></view>
+            <view class="after-sale-type-tag">仅退款</view>
             <view class="goods-price-row"><text class="price">¥{{item.salePriceDisplay || item.salePrice}}</text><text class="max-refund">最多可退 ¥{{item.maxRefundAmount}}</text></view>
             <view class="after-sale-limit" wx:if="{{item.reservedQty > 0}}">已售后占用 {{item.reservedQty}}件 / ¥{{item.reservedAmount}}</view>
           </view>

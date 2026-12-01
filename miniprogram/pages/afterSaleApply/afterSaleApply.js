@@ -68,7 +68,7 @@ Page({
     this._reasonFocused = false;
   },
 
-  // 加载订单详情并拆分商品
+  // 加载订单详情及可申请售后的未备货商品
   loadOrderDetail: async function(orderId) {
     wx.showLoading({ title: '加载中...' });
 
@@ -121,107 +121,44 @@ Page({
 
       const afterSaleLimits = this.buildAfterSaleLimits(afterSaleRes && afterSaleRes.items);
 
-      // 拆分商品：按发货状态拆分成独立行，并扣除处理中售后占用的数量和金额。
       const splitItems = [];
 
       res.items.forEach(item => {
-        const shippedQty = item.shippedQty || 0;
-        const totalQty = item.qty;
-        const unshippedQty = totalQty - shippedQty;
-        const limits = afterSaleLimits[String(item.id)] || {};
-        const lineCents = Math.round((item.settlementAmount == null ? Number(item.salePrice) * totalQty : item.settlementAmount) * 100);
-        const shippedAmount = Math.floor(lineCents * shippedQty / totalQty) / 100;
-        const unshippedAmount = lineCents / 100 - shippedAmount;
+        const { qty: reservedQty, amount: reservedAmount } = afterSaleLimits[String(item.id)] || { qty: 0, amount: 0 };
+        // 后端返回的未备货数量已经扣除了冻结和已退款件数，不能再从该数量扣一遍。
+        const availableQty = Math.min(Number(item.unpreparedQty) || 0, item.qty - reservedQty);
+        const lineAmount = item.settlementAmount == null ? Number(item.salePrice) * item.qty : item.settlementAmount;
+        const maxRefundAmount = Math.min(
+          Math.ceil(Number(item.salePrice) * availableQty * 100 - 0.000001) / 100,
+          Number((lineAmount - reservedAmount).toFixed(2))
+        );
+        if (!(availableQty > 0 && maxRefundAmount > 0)) return;
 
-        // 已发货部分 → 只能选退货退款
-        if (shippedQty > 0) {
-          const reservedQty = Math.min(shippedQty, Number(limits.shippedQty) || 0);
-          const availableQty = Math.max(0, shippedQty - reservedQty);
-          const reservedAmount = Number(limits.shippedAmount) || 0;
-          const maxRefundAmount = Math.max(0, Math.min(
-            Math.ceil(Number(item.salePrice) * availableQty * 100 - 0.000001) / 100,
-            Number((shippedAmount - reservedAmount).toFixed(2))
-          ));
-
-          if (availableQty > 0 && maxRefundAmount > 0) {
-            splitItems.push({
-              orderItemId: item.id,
-              productId: item.productId,
-              productName: item.productName,
-              productImage: item.productImage || item.skuImageUrl,
-              skuSpec: item.productSpec || '默认颜色',
-              skuSize: item.productSize || '均码',
-              bundleConfig: item.bundleConfig || null,
-              bundleProductName: item.bundleProductName || null,
-              bundleGroupName: item.bundleGroupName || null,
-              salePrice: item.salePrice,
-              salePriceDisplay: Number(item.salePrice).toFixed(2),
-              repriced: item.settlementAmount != null,
-              qty: availableQty,
-              shippedQty: availableQty,
-              unshippedQty: 0,
-              type: 'return_refund',  // 已发货只能退货退款
-              status: 'shipped',
-              displayStatus: '已发货',
-              originalQty: shippedQty,
-              reservedQty,
-              reservedAmount: parseFloat(reservedAmount.toFixed(2)),
-              maxRefundAmount: maxRefundAmount,
-              itemKey: `${item.id || item.orderItemId}-return`,
-              selectedQty: '',
-              inputAmount: '',
-              selected: false
-            });
-          }
-        }
-
-        // 未发货部分 → 只能选仅退款
-        if (unshippedQty > 0) {
-          const reservedQty = Math.min(unshippedQty, Number(limits.unshippedQty) || 0);
-          const availableQty = Math.max(0, unshippedQty - reservedQty);
-          const reservedAmount = Number(limits.unshippedAmount) || 0;
-          const maxRefundAmount = Math.max(0, Math.min(
-            Math.ceil(Number(item.salePrice) * availableQty * 100 - 0.000001) / 100,
-            Number((unshippedAmount - reservedAmount).toFixed(2))
-          ));
-
-          if (availableQty <= 0 || maxRefundAmount <= 0) {
-            return;
-          }
-
-          splitItems.push({
-            orderItemId: item.id,
-            productId: item.productId,
-            productName: item.productName,
-            productImage: item.productImage || item.skuImageUrl,
-            skuSpec: item.productSpec || '默认颜色',
-            skuSize: item.productSize || '均码',
-            bundleConfig: item.bundleConfig || null,
-            bundleProductName: item.bundleProductName || null,
-            bundleGroupName: item.bundleGroupName || null,
-            salePrice: item.salePrice,
-            salePriceDisplay: Number(item.salePrice).toFixed(2),
-            repriced: item.settlementAmount != null,
-            qty: availableQty,
-            shippedQty: 0,
-            unshippedQty: availableQty,
-            type: 'refund',  // 未发货只能仅退款
-            status: 'unshipped',
-            displayStatus: '未发货',
-            originalQty: unshippedQty,
-            reservedQty,
-            reservedAmount: parseFloat(reservedAmount.toFixed(2)),
-            maxRefundAmount: maxRefundAmount,
-            itemKey: `${item.id || item.orderItemId}-refund`,
-            selectedQty: '',
-            inputAmount: '',
-            selected: false
-          });
-        }
+        splitItems.push({
+          orderItemId: item.id,
+          productId: item.productId,
+          productName: item.productName,
+          productImage: item.productImage || item.skuImageUrl,
+          skuSpec: item.productSpec || '默认颜色',
+          skuSize: item.productSize || '均码',
+          bundleConfig: item.bundleConfig || null,
+          bundleProductName: item.bundleProductName || null,
+          bundleGroupName: item.bundleGroupName || null,
+          salePrice: item.salePrice,
+          salePriceDisplay: Number(item.salePrice).toFixed(2),
+          qty: availableQty,
+          type: 'refund',
+          reservedQty,
+          reservedAmount: Number(reservedAmount.toFixed(2)),
+          maxRefundAmount,
+          selectedQty: '',
+          inputAmount: '',
+          selected: false
+        });
       });
 
       if (splitItems.length === 0) {
-        wx.showToast({ title: '商品均在售后处理中，暂无可申请数量', icon: 'none' });
+        wx.showToast({ title: '暂无可申请售后的未备货商品', icon: 'none' });
         setTimeout(() => wx.navigateBack(), 1500);
         return;
       }
@@ -253,36 +190,13 @@ Page({
         }
 
         const key = String(item.orderItemId);
-        const current = limits[key] || {
-          shippedQty: 0,
-          unshippedQty: 0,
-          shippedAmount: 0,
-          unshippedAmount: 0
-        };
-        const shippedQty = Number(item.shippedQty) || 0;
-        const unshippedQty = Number(item.unshippedQty) || 0;
-        const refundAmount = Number(item.refundAmount) || 0;
-
-        current.shippedQty += shippedQty;
-        current.unshippedQty += unshippedQty;
-        if (shippedQty > 0 && unshippedQty > 0) {
-          const totalQty = shippedQty + unshippedQty;
-          current.shippedAmount += refundAmount * shippedQty / totalQty;
-          current.unshippedAmount += refundAmount * unshippedQty / totalQty;
-        } else if (shippedQty > 0) {
-          current.shippedAmount += refundAmount;
-        } else {
-          current.unshippedAmount += refundAmount;
-        }
-
+        const current = limits[key] || { qty: 0, amount: 0 };
+        current.qty += Number(item.qty) || 0;
+        current.amount += Number(item.refundAmount) || 0;
         limits[key] = current;
       });
     });
 
-    Object.keys(limits).forEach(key => {
-      limits[key].shippedAmount = Number(limits[key].shippedAmount.toFixed(2));
-      limits[key].unshippedAmount = Number(limits[key].unshippedAmount.toFixed(2));
-    });
     return limits;
   },
 
@@ -611,8 +525,8 @@ Page({
         productId: item.productId,
         qty: Number(item.selectedQty),
         // 发货数量由后端按订单记录重算，这两个字段只为兼容旧客户端保留。
-        shippedQty: item.type === 'return_refund' ? Number(item.selectedQty) : 0,
-        unshippedQty: item.type === 'refund' ? Number(item.selectedQty) : 0,
+        shippedQty: 0,
+        unshippedQty: Number(item.selectedQty),
         refundAmount: Number(item.inputAmount),
         afterSaleType: item.type
       }))
