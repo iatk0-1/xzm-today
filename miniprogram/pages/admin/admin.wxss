@@ -2,14 +2,33 @@
 
 page { background-color: #f2f2f2; padding-bottom: 160rpx; /* 将原本的60rpx加大到160rpx，留足悬浮按钮的空间 */ }
 .admin-container { padding: 24rpx; }
+.editor-form-scroll { display: block; width: 100%; }
+.editor-form-scroll-skyline { position: fixed; right: 0; bottom: 0; left: 0; }
+.editor-form-scroll-skyline .editor-form-content { padding-bottom: calc(160rpx + env(safe-area-inset-bottom)); }
+.editor-input-slot { min-width: 0; }
+.editor-input-slot-standard { height: 80rpx; }
+.editor-input-slot-tag { flex: 1; height: 80rpx; }
+.editor-input-slot-bundle { flex: 1; }
+.editor-input-slot-console { flex: 1.2; height: 34px; }
+.editor-input-slot-mini { width: 50px; height: 32px; }
+.editor-input-slot-stock { width: 64px; }
+.editor-input-slot-batch { flex: 1; height: 32px; }
+.editor-input-slot-category { flex: 1; min-width: 100px; height: 36px; }
+.editor-input-slot-size { flex: 1; min-width: 80px; height: 36px; }
+.editor-input-slot .editor-slot-control { box-sizing: border-box; width: 100%; }
 
 .header-hint { font-size: 24rpx; color: #999; margin-bottom: 24rpx; }
 .form-group { background: #fff; padding: 28rpx 24rpx; border-radius: 16rpx; margin-bottom: 16rpx; }
 .label { font-size: 28rpx; font-weight: 600; margin-bottom: 16rpx; color: #1a1a1a; }
 .sub-label { font-size: 24rpx; color: #999; margin-top: 24rpx; margin-bottom: 12rpx; }
 .required { color: #d32f2f; margin-right: 6rpx; }
-.input-box { background: #f5f5f5; height: 80rpx; padding: 0 24rpx; border-radius: 8rpx; font-size: 28rpx; }
+.input-box, .product-name-input { background: #f5f5f5; border-radius: 8rpx; font-size: 28rpx; }
+.input-box { height: 80rpx; padding: 0 24rpx; }
 .product-name-input { width: 100%; min-height: 80rpx; padding: 20rpx 24rpx; box-sizing: border-box; line-height: 40rpx; }
+.product-name-slot { position: relative; min-height: 80rpx; overflow: hidden; }
+.product-name-measure { padding: 20rpx 24rpx; visibility: hidden; }
+.product-name-line { display: block; min-height: 40rpx; font-size: 28rpx; line-height: 40rpx; }
+.product-name-input-skyline { position: absolute; top: 0; left: 0; height: 100%; }
 .divider { text-align: center; font-size: 24rpx; color: #bbb; margin: 40rpx 0 24rpx; }
 
 /* ================= 拖拽媒体池黑科技样式 ================= */
@@ -410,7 +429,8 @@ line-height: 88rpx; border-radius: 12rpx; font-size: 30rpx; font-weight: 600; }
 .modal-title { font-size: 15px; font-weight: bold; color: #111; }
 .modal-close { font-size: 22px; color: #999; padding: 0 5px; font-weight: 300; }
 
-.batch-scroll { flex: 1; padding: 15px 20px; overflow-y: auto; }
+.batch-scroll { flex: 1; height: 0; min-height: 0; }
+.editor-batch-content { padding: 15px 20px; }
 
 /* 🚀 优化1：大幅度压缩段落之间的留白 */
 .batch-section { margin-bottom: 15px; padding-bottom: 15px; border-bottom: 1px solid #f9f9f9; }
@@ -493,9 +513,10 @@ line-height: 88rpx; border-radius: 12rpx; font-size: 30rpx; font-weight: 600; }
 }
 .size-scroll {
   flex: 1;
-  padding: 15px;
-  overflow-y: auto;
+  height: 0;
+  min-height: 0;
 }
+.editor-size-content { padding: 15px; }
 .size-section {
   margin-bottom: 25px;
   padding-bottom: 20px;

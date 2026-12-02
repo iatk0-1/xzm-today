@@ -1,4 +1,9 @@
 <product-editor-shell title="{{editId ? '编辑商品' : '新增商品'}}" show-exit-confirm="{{showExitConfirm}}" saving="{{draftSaving}}" bind:back="requestEditorExit" bind:cancel="cancelEditorExit" bind:saveexit="saveDraftAndExit" bind:discardexit="discardDraftAndExit" />
+<scroll-view id="editor-form-scroll" class="editor-form-scroll {{editorSkyline ? 'editor-form-scroll-skyline' : ''}}" type="list" enhanced="{{editorSkyline}}"
+  style="top: {{editorSkyline ? editorNavigationHeight : 0}}px;" scroll-y="{{editorSkyline && !editorImageDragging}}" bindscroll="onEditorFormScroll"
+  scroll-top="{{editorFormScrollTop}}" scroll-with-animation="{{false}}"
+  capture-bind:touchstart="onEditorTouchStart" capture-bind:touchmove="onEditorTouchMove">
+<view id="editor-form-content" class="editor-form-content">
 <product-draft-status saving="{{draftSaving}}" problem="{{draftProblem}}" warnings="{{draftWarnings}}" conflict="{{draftConflict}}" can-reload="{{editId || (editMode && productId)}}" bind:reload="reloadDraftSource" bind:latest="useLatestProduct" />
 <view class="admin-container">
   <view class="header-hint" wx:if="{{convertFromLiveProductId}}">
@@ -31,7 +36,31 @@
       <button class="lookbook-sync-btn" size="mini" bindtap="syncProductImagesToLookbook">同步详情图片</button>
     </view>
 
-    <movable-area class="drag-area" style="height: {{dragAreaHeight}}px;">
+    <view wx:if="{{editorSkyline}}" class="drag-area" style="height: {{dragAreaHeight}}px;">
+      <view wx:if="{{useVideoCover}}" class="drag-item video-cover-fixed">
+        <view class="img-box" bindtap="previewVideoCover">
+          <image wx:if="{{videoThumbPath}}" src="{{videoThumbPath}}" mode="aspectFill" class="media-img" />
+          <view wx:else class="video-cover-status" catchtap="retryVideoCover">{{videoCoverLoading ? '封面生成中…' : '点击重试生成封面'}}</view>
+          <view class="cover-tag">视频封面</view>
+        </view>
+      </view>
+      <view wx:for="{{mediaList}}" wx:key="id" class="drag-item {{dragIndex === index ? 'is-dragging' : ''}}"
+        style="left: {{dragIndex === index ? tempMoveX : item.x}}px; top: {{dragIndex === index ? tempMoveY : item.y}}px;"
+        data-index="{{index}}" bindtouchstart="onSkylineImageTouchStart" catchlongpress="onDragStart"
+        catchtouchmove="{{dragIndex === index ? 'onSkylineImageTouchMove' : ''}}"
+        bindtouchend="onDragEnd" bindtouchcancel="onDragCancel">
+        <view class="img-box">
+          <image src="{{item.url}}" mode="aspectFill" class="media-img" catchtap="previewSkylineGridImage" data-index="{{index}}" />
+          <view class="cover-tag" wx:if="{{index === 0 && !useVideoCover}}">封面</view>
+          <view class="delete-btn" catchtap="removeSkylineGridImage" data-index="{{index}}">×</view>
+        </view>
+      </view>
+      <view class="drag-item upload-btn-box" style="left: {{uploadBtnX}}px; top: {{uploadBtnY}}px;"
+        wx:if="{{mediaList.length < maxProductImages}}" bindtap="chooseMedia">
+        <view class="upload-placeholder">+</view>
+      </view>
+    </view>
+    <movable-area wx:else class="drag-area" style="height: {{dragAreaHeight}}px;">
       <view wx:if="{{useVideoCover}}" class="drag-item video-cover-fixed">
         <view class="img-box" bindtap="previewVideoCover">
           <image wx:if="{{videoThumbPath}}" src="{{videoThumbPath}}" mode="aspectFill" class="media-img" />
@@ -50,6 +79,7 @@
         bindlongpress="onDragStart"
         bindchange="onDragMove"
         bindtouchend="onDragEnd"
+        bindtouchcancel="onDragCancel"
         data-index="{{index}}"
         animation="{{dragIndex !== index}}"
         disabled="{{dragIndex !== index}}">
@@ -75,13 +105,31 @@
         <button class="product-schedule-trigger" size="mini" bindtap="openProductSchedule">定时上架/下架</button>
       </view>
     </view>
-    <textarea class="input-box product-name-input" style="height: calc({{titleContentHeight}}px + 40rpx); max-height: {{titleMaxHeight}}px;" placeholder="例如：经典藏青百褶裙" value="{{title}}" bindinput="onInput" bindlinechange="onTitleLineChange" data-field="title" maxlength="140" adjust-position="{{true}}" adjust-keyboard-to="cursor" cursor-spacing="140"></textarea>
+    <view id="editor-title-slot" class="{{editorSkyline ? 'product-name-slot' : ''}}"
+      style="{{editorSkyline ? 'max-height: ' + titleMaxHeight + 'px;' : ''}}">
+      <view wx:if="{{editorSkyline}}" class="product-name-measure" aria-hidden="true">
+        <text wx:for="{{titleLines}}" wx:key="index" class="product-name-line">{{item}}</text>
+      </view>
+      <textarea id="editor-title" class="product-name-input {{editorSkyline ? 'product-name-input-skyline' : ''}}"
+        style="{{editorSkyline ? '' : 'height: calc(' + titleContentHeight + 'px + 40rpx); max-height: ' + titleMaxHeight + 'px;'}}"
+        placeholder="例如：经典藏青百褶裙" value="{{title}}"
+        bindinput="onInput" bindlinechange="onTitleLineChange" data-field="title" maxlength="140"
+        data-editor-slot="editor-title-slot" data-editor-multiline="{{true}}" data-editor-surface="form" bindfocus="onEditorInputFocus"
+        bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+        adjust-position="{{!editorSkyline}}" adjust-keyboard-to="{{editorSkyline ? 'bottom' : 'cursor'}}" cursor-spacing="{{editorSkyline ? 0 : 140}}"></textarea>
+    </view>
     <view class="sample-product-row">
       <view class="product-switch-item"><switch checked="{{sampleProduct}}" bindchange="toggleSampleProduct" color="#191919" disabled="{{draftSaving || _pricingSubmitting}}" /><text>此商品为样衣/瑕疵品</text></view>
       <view class="product-switch-item"><switch checked="{{autoShipment}}" bindchange="toggleAutoShipment" color="#191919" disabled="{{draftSaving || _pricingSubmitting}}" /><text>自动发货</text></view>
     </view>
     <view wx:if="{{sampleProduct}}">
-      <textarea class="textarea-box sample-notice-input" placeholder="请输入样衣/瑕疵品提示信息" value="{{sampleNotice}}" bindinput="onInput" data-field="sampleNotice" maxlength="4000" adjust-position="{{true}}" adjust-keyboard-to="cursor" cursor-spacing="140"></textarea>
+      <view id="editor-sample-notice-slot">
+        <textarea id="editor-sample-notice" class="textarea-box sample-notice-input" placeholder="请输入样衣/瑕疵品提示信息"
+          value="{{sampleNotice}}" bindinput="onInput" data-field="sampleNotice" maxlength="4000"
+          data-editor-slot="editor-sample-notice-slot" data-editor-multiline="{{true}}" data-editor-surface="form" bindfocus="onEditorInputFocus"
+          bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+          adjust-position="{{!editorSkyline}}" adjust-keyboard-to="{{editorSkyline ? 'bottom' : 'cursor'}}" cursor-spacing="{{editorSkyline ? 0 : 140}}"></textarea>
+      </view>
       <view class="notice-default-actions"><button class="notice-default-button" size="mini" bindtap="saveNoticeDefault" data-kind="sample" loading="{{noticeDefaultSaving}}" disabled="{{noticeDefaultSaving || draftSaving}}">设为默认</button></view>
     </view>
     <view class="product-schedule-summary" wx:if="{{productScheduleSummary}}">{{productScheduleSummary}}{{productScheduleDirty ? '（保存商品后生效）' : ''}}</view>
@@ -90,10 +138,15 @@
 
   <view class="form-group">
     <view class="label">货号</view>
-    <input class="input-box" placeholder="请输入货号（选填）" value="{{articleNo}}" bindinput="onInput" data-field="articleNo" maxlength="100" />
+    <view id="editor-article-no" class="editor-input-slot editor-input-slot-standard">
+      <input class="input-box editor-slot-control" placeholder="请输入货号（选填）" value="{{articleNo}}" bindinput="onInput" data-field="articleNo" maxlength="100"
+        data-editor-slot="editor-article-no" data-editor-surface="form" bindfocus="onEditorInputFocus"
+        bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+        adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+    </view>
   </view>
 
-  <product-promotions value="{{promotions}}" disabled="{{draftSaving || managerInactive}}" bind:change="onPromotionsChange" />
+  <product-promotions value="{{promotions}}" disabled="{{draftSaving || managerInactive}}" skyline="{{editorSkyline}}" bind:change="onPromotionsChange" />
 
   <!-- 所属档口 -->
   <view class="form-group stall-section" style="position: relative; z-index: 100;">
@@ -110,14 +163,19 @@
     </view>
     <view class="history-section" wx:if="{{recentStalls.length > 0}}">
       <view class="history-label">{{isStallScoped ? '已分配档口' : '最近使用'}}</view>
-      <scroll-view scroll-x class="history-scroll" enable-flex>
+      <scroll-view type="list" scroll-x class="history-scroll" enable-flex>
         <view class="history-item" wx:for="{{recentStalls}}" wx:key="id" bindtap="selectRecentStall" data-item="{{item}}">
           {{item.name}}
         </view>
       </scroll-view>
     </view>
     <view class="search-input-row">
-      <input class="input-box tag-input" placeholder="输入档口名称搜索..." value="{{stallSearchKeyword}}" bindinput="onStallSearchInput" />
+      <view id="editor-stall-search" class="editor-input-slot editor-input-slot-tag">
+        <input class="input-box tag-input editor-slot-control" placeholder="输入档口名称搜索..." value="{{stallSearchKeyword}}" bindinput="onStallSearchInput"
+          data-editor-slot="editor-stall-search" data-editor-surface="form" bindfocus="onEditorInputFocus"
+          bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+          adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+      </view>
     </view>
     <view class="search-results floating-dropdown" wx:if="{{showStallSearch || (showStallCreate && canManageGlobalCatalog)}}">
       <view class="search-result-item" wx:for="{{stallSearchResults}}" wx:key="id" bindtap="selectStall" data-item="{{item}}">
@@ -148,14 +206,19 @@
     </view>
     <view class="history-section" wx:if="{{recentTags.length > 0}}">
       <view class="history-label">最近使用</view>
-      <scroll-view scroll-x class="history-scroll" enable-flex>
+      <scroll-view type="list" scroll-x class="history-scroll" enable-flex>
         <view class="history-item" wx:for="{{recentTags}}" wx:key="id" bindtap="selectRecentTag" data-item="{{item}}">
           {{item.name}}
         </view>
       </scroll-view>
     </view>
     <view class="search-input-row">
-      <input class="input-box tag-input" placeholder="输入标签名称搜索..." value="{{tagSearchKeyword}}" bindinput="onTagSearchInput" />
+      <view id="editor-tag-search" class="editor-input-slot editor-input-slot-tag">
+        <input class="input-box tag-input editor-slot-control" placeholder="输入标签名称搜索..." value="{{tagSearchKeyword}}" bindinput="onTagSearchInput"
+          data-editor-slot="editor-tag-search" data-editor-surface="form" bindfocus="onEditorInputFocus"
+          bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+          adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+      </view>
     </view>
     <view class="search-results floating-dropdown" wx:if="{{showTagSearch || showTagCreate}}">
       <view class="search-result-item" wx:for="{{tagSearchResults}}" wx:key="id" bindtap="selectTag" data-item="{{item}}">
@@ -174,7 +237,7 @@
   <!-- 套装子项管理 -->
   <view class="bundle-groups-section" wx:if="{{isBundleMode}}">
     <view class="label">套装子项</view>
-    <scroll-view class="bundle-group-tabs" scroll-x>
+    <scroll-view class="bundle-group-tabs" type="list" scroll-x>
       <view class="bundle-group-tab {{activeGroupIndex === index ? 'active' : ''}}"
             wx:for="{{bundleGroups}}" wx:key="index"
             bindtap="selectBundleGroup" data-index="{{index}}">
@@ -188,12 +251,14 @@
     <!-- 当前子项名称 -->
     <view class="bundle-group-name-row" wx:if="{{activeGroupIndex >= 0}}">
       <text class="bundle-group-name-label">子项名称：</text>
-      <input id="bundleGroupNameInput" class="bundle-group-name-input" placeholder="如：上衣"
-             value="{{bundleGroups[activeGroupIndex].name}}"
-             disabled="{{!!editId}}"
-             bindinput="onBundleGroupNameInput"
-             focus="{{bundleGroupNameFocus}}"
-             bindblur="onBundleGroupNameBlur" />
+      <view id="editor-bundle-name" class="editor-input-slot editor-input-slot-bundle">
+        <input id="bundleGroupNameInput" class="bundle-group-name-input editor-slot-control" placeholder="如：上衣"
+          value="{{bundleGroups[activeGroupIndex].name}}" disabled="{{!!editId}}"
+          bindinput="onBundleGroupNameInput" focus="{{bundleGroupNameFocus}}"
+          data-editor-slot="editor-bundle-name" data-editor-surface="form" data-editor-blur="onBundleGroupNameBlur"
+          bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+          adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+      </view>
     </view>
   </view>
 
@@ -227,7 +292,12 @@
       </view>
     </view>
     <view class="tag-input-row">
-      <input class="input-box tag-input" placeholder="例如：燕麦色..." value="{{colorInput}}" bindinput="onInput" data-field="colorInput" bindconfirm="addColor"/>
+      <view id="editor-color" class="editor-input-slot editor-input-slot-tag">
+        <input class="input-box tag-input editor-slot-control" placeholder="例如：燕麦色..." value="{{colorInput}}"
+          bindinput="onInput" data-field="colorInput" bindconfirm="addColor" data-editor-slot="editor-color" data-editor-surface="form"
+          bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+          adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+      </view>
       <view class="btn-add-tag" bindtap="addColor">添加颜色</view>
     </view>
   </view>
@@ -259,9 +329,24 @@
     </view>
 
     <view class="sku-console-row">
-      <input class="console-input" type="digit" placeholder="成本" model:value="{{quickCost}}" />
-      <input wx:if="{{isAdmin}}" class="console-input" type="digit" placeholder="价格" model:value="{{quickPrice}}" />
-      <input class="console-input" type="number" placeholder="库存" model:value="{{quickStock}}" />
+      <view id="editor-quick-cost" class="editor-input-slot editor-input-slot-console">
+        <input class="console-input editor-slot-control" type="digit" placeholder="成本" model:value="{{quickCost}}"
+          data-editor-slot="editor-quick-cost" data-editor-keyboard="digit" data-editor-surface="form" bindfocus="onEditorInputFocus"
+          bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+          adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+      </view>
+      <view wx:if="{{isAdmin}}" id="editor-quick-price" class="editor-input-slot editor-input-slot-console">
+        <input class="console-input editor-slot-control" type="digit" placeholder="价格" model:value="{{quickPrice}}"
+          data-editor-slot="editor-quick-price" data-editor-keyboard="digit" data-editor-surface="form" bindfocus="onEditorInputFocus"
+          bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+          adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+      </view>
+      <view id="editor-quick-stock" class="editor-input-slot editor-input-slot-console">
+        <input class="console-input editor-slot-control" type="number" placeholder="库存" model:value="{{quickStock}}"
+          data-editor-slot="editor-quick-stock" data-editor-keyboard="number" data-editor-surface="form" bindfocus="onEditorInputFocus"
+          bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+          adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+      </view>
       
       <view class="console-img-btn" bindtap="chooseQuickImage">
         <image wx:if="{{quickImage}}" src="{{quickImage}}" mode="aspectFill" catchtap="previewQuickImage"></image>
@@ -284,15 +369,33 @@
           <view class="sku-right">
             <view class="mini-field">
               <text class="mini-field-label">成本</text>
-              <input class="mini-input" type="digit" placeholder="成本" value="{{item.costPrice}}" bindinput="onSkuInput" bindblur="onSkuCostBlur" data-index="{{index}}" data-field="costPrice" />
+              <view id="editor-sku-cost-{{index}}" class="editor-input-slot editor-input-slot-mini">
+                <input class="mini-input editor-slot-control" type="digit" placeholder="成本" value="{{item.costPrice}}"
+                  bindinput="onSkuInput" data-index="{{index}}" data-field="costPrice"
+                  data-editor-slot="editor-sku-cost-{{index}}" data-editor-keyboard="digit" data-editor-surface="form" data-editor-blur="onSkuCostBlur"
+                  bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+                  adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+              </view>
             </view>
             <view class="mini-field">
               <text class="mini-field-label">价格</text>
-              <input class="mini-input" type="digit" placeholder="0.00" value="{{item.price}}" disabled="{{!isAdmin}}" bindinput="onSkuInput" data-index="{{index}}" data-field="price" />
+              <view id="editor-sku-price-{{index}}" class="editor-input-slot editor-input-slot-mini">
+                <input class="mini-input editor-slot-control" type="digit" placeholder="0.00" value="{{item.price}}" disabled="{{!isAdmin}}"
+                  bindinput="onSkuInput" data-index="{{index}}" data-field="price"
+                  data-editor-slot="editor-sku-price-{{index}}" data-editor-keyboard="digit" data-editor-surface="form" bindfocus="onEditorInputFocus"
+                  bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+                  adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+              </view>
             </view>
             <view class="mini-field stock-field">
               <text class="mini-field-label">全部库存</text>
-              <input class="mini-input stock-input" type="number" placeholder="{{syncReadyStock ? '必填' : '无限'}}" value="{{item.stock}}" bindinput="onSkuInput" data-index="{{index}}" data-field="stock" maxlength="9" />
+              <view id="editor-sku-stock-{{index}}" class="editor-input-slot editor-input-slot-mini editor-input-slot-stock">
+                <input class="mini-input stock-input editor-slot-control" type="number" placeholder="{{syncReadyStock ? '必填' : '无限'}}" value="{{item.stock}}"
+                  bindinput="onSkuInput" data-index="{{index}}" data-field="stock" maxlength="9"
+                  data-editor-slot="editor-sku-stock-{{index}}" data-editor-keyboard="number" data-editor-surface="form" bindfocus="onEditorInputFocus"
+                  bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+                  adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+              </view>
             </view>
 
             <view class="mini-field">
@@ -318,44 +421,76 @@
 
   <view class="form-group">
     <view class="label">预计发货时间</view>
-    <input class="input-box" placeholder="例如：付款后 48 小时内发货" value="{{shippingInfo}}" bindinput="onInput" data-field="shippingInfo" />
+    <view id="editor-shipping-info" class="editor-input-slot editor-input-slot-standard">
+      <input class="input-box editor-slot-control" placeholder="例如：付款后 48 小时内发货" value="{{shippingInfo}}" bindinput="onInput" data-field="shippingInfo"
+        data-editor-slot="editor-shipping-info" data-editor-surface="form" bindfocus="onEditorInputFocus"
+        bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+        adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+    </view>
   </view>
 
   <view class="form-group">
     <view class="label">商品详情 (Description)</view>
-    <textarea id="desc-input" class="textarea-box" placeholder="输入商品详细介绍、设计亮点、版型等..." value="{{description}}" bindinput="onInput" data-field="description" maxlength="-1" adjust-position="{{true}}" adjust-keyboard-to="cursor" cursor-spacing="140"></textarea>
+    <view id="desc-input-slot">
+      <textarea id="desc-input" class="textarea-box" placeholder="输入商品详细介绍、设计亮点、版型等..." value="{{description}}"
+        bindinput="onInput" data-field="description" maxlength="-1" data-editor-slot="desc-input-slot" data-editor-multiline="{{true}}" data-editor-surface="form"
+        bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+        adjust-position="{{!editorSkyline}}" adjust-keyboard-to="{{editorSkyline ? 'bottom' : 'cursor'}}" cursor-spacing="{{editorSkyline ? 0 : 140}}"></textarea>
+    </view>
   </view>
 
   <view class="form-group">
     <view class="label">材质保养 (Fabric & Care)</view>
-    <textarea id="fabric-input" class="textarea-box" placeholder="例如：100% 纯棉。建议手洗，不可漂白，阴凉处悬挂晾干..." value="{{fabricCare}}" bindinput="onInput" data-field="fabricCare" maxlength="-1" adjust-position="{{true}}" adjust-keyboard-to="cursor" cursor-spacing="140"></textarea>
+    <view id="fabric-input-slot">
+      <textarea id="fabric-input" class="textarea-box" placeholder="例如：100% 纯棉。建议手洗，不可漂白，阴凉处悬挂晾干..." value="{{fabricCare}}"
+        bindinput="onInput" data-field="fabricCare" maxlength="-1" data-editor-slot="fabric-input-slot" data-editor-multiline="{{true}}" data-editor-surface="form"
+        bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+        adjust-position="{{!editorSkyline}}" adjust-keyboard-to="{{editorSkyline ? 'bottom' : 'cursor'}}" cursor-spacing="{{editorSkyline ? 0 : 140}}"></textarea>
+    </view>
   </view>
 
   <view class="form-group">
     <view class="label">尺码指南 (Size Chart)</view>
-    <textarea id="sizechart-input" class="textarea-box" placeholder="例如：S 码 裙长 80 腰围 64 (支持回车换行排版)..." value="{{sizeChartTip}}" bindinput="onInput" data-field="sizeChartTip" maxlength="-1" adjust-position="{{true}}" adjust-keyboard-to="cursor" cursor-spacing="140"></textarea>
+    <view id="sizechart-input-slot">
+      <textarea id="sizechart-input" class="textarea-box" placeholder="例如：S 码 裙长 80 腰围 64 (支持回车换行排版)..." value="{{sizeChartTip}}"
+        bindinput="onInput" data-field="sizeChartTip" maxlength="-1" data-editor-slot="sizechart-input-slot" data-editor-multiline="{{true}}" data-editor-surface="form"
+        bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+        adjust-position="{{!editorSkyline}}" adjust-keyboard-to="{{editorSkyline ? 'bottom' : 'cursor'}}" cursor-spacing="{{editorSkyline ? 0 : 140}}"></textarea>
+    </view>
   </view>
 
   <view class="form-group">
     <view class="label">温馨提示 (Tip / Q&A)</view>
-    <textarea id="warmtips-input" class="textarea-box" placeholder="例如：深色衣物首次洗涤可能轻微浮色，属正常现象..." value="{{warmTips}}" bindinput="onInput" data-field="warmTips" maxlength="-1" adjust-position="{{true}}" adjust-keyboard-to="cursor" cursor-spacing="140"></textarea>
+    <view id="warmtips-input-slot">
+      <textarea id="warmtips-input" class="textarea-box" placeholder="例如：深色衣物首次洗涤可能轻微浮色，属正常现象..." value="{{warmTips}}"
+        bindinput="onInput" data-field="warmTips" maxlength="-1" data-editor-slot="warmtips-input-slot" data-editor-multiline="{{true}}" data-editor-surface="form"
+        bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+        adjust-position="{{!editorSkyline}}" adjust-keyboard-to="{{editorSkyline ? 'bottom' : 'cursor'}}" cursor-spacing="{{editorSkyline ? 0 : 140}}"></textarea>
+    </view>
   </view>
 
   <view class="form-group">
     <view class="lookbook-header">
       <view class="label">Lookbook 详情长图 (选填，多张)</view>
     </view>
-    <sortable-image-grid images="{{lookbookImgs}}" data-type="lookbook" bind:add="chooseExtraImage" bind:preview="previewExtraImage" bind:change="onExtraImagesChange" />
+    <sortable-image-grid images="{{lookbookImgs}}" skyline="{{editorSkyline}}" data-type="lookbook" bind:add="chooseExtraImage"
+      bind:preview="previewExtraImage" bind:change="onExtraImagesChange" bind:dragstate="onExtraImageDragState" />
   </view>
 
   <view class="form-group">
     <view class="label">Detail 细节横滑图 (选填，多张)</view>
-    <sortable-image-grid images="{{detailImgs}}" data-type="detail" bind:add="chooseExtraImage" bind:preview="previewExtraImage" bind:change="onExtraImagesChange" />
+    <sortable-image-grid images="{{detailImgs}}" skyline="{{editorSkyline}}" data-type="detail" bind:add="chooseExtraImage"
+      bind:preview="previewExtraImage" bind:change="onExtraImagesChange" bind:dragstate="onExtraImageDragState" />
   </view>
 
   <view class="form-group">
     <view class="notice-label-row"><view class="label">购买须知</view><button class="notice-default-button" size="mini" bindtap="saveNoticeDefault" data-kind="purchase" loading="{{noticeDefaultSaving}}" disabled="{{noticeDefaultSaving || draftSaving}}">设为默认</button></view>
-    <textarea id="purchase-notice-input" class="textarea-box purchase-notice-input" placeholder="请输入购买须知" value="{{purchaseNotice}}" bindinput="onInput" data-field="purchaseNotice" maxlength="-1" adjust-position="{{true}}" adjust-keyboard-to="cursor" cursor-spacing="140"></textarea>
+    <view id="purchase-notice-input-slot">
+      <textarea id="purchase-notice-input" class="textarea-box purchase-notice-input" placeholder="请输入购买须知" value="{{purchaseNotice}}"
+        bindinput="onInput" data-field="purchaseNotice" maxlength="-1" data-editor-slot="purchase-notice-input-slot" data-editor-multiline="{{true}}" data-editor-surface="form"
+        bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+        adjust-position="{{!editorSkyline}}" adjust-keyboard-to="{{editorSkyline ? 'bottom' : 'cursor'}}" cursor-spacing="{{editorSkyline ? 0 : 140}}"></textarea>
+    </view>
   </view>
 
   <view class="form-group">
@@ -374,6 +509,10 @@
     <view style="font-size: 11px; color: #999; margin-top: 8px;">未添加将根据分类标签自动智能匹配</view>
   </view>
 </view>
+
+  <view wx:if="{{editorKeyboardSpaces.form}}" style="height: {{editorKeyboardSpaces.form}}px;" aria-hidden="true"></view>
+</view>
+</scroll-view>
 
 <view class="submit-area">
   <view class="btn-draft" bindtap="saveDraft">{{draftSaving ? '保存中...' : '保存草稿'}}</view>
@@ -400,20 +539,20 @@
     <view class="relation-filter-row">
       <text class="relation-filter-label">档口</text>
       <view class="relation-filter-fixed relation-filter-tag {{relatedStall === '' ? 'active' : ''}}" bindtap="selectRelatedStall" data-stall="all">全部</view>
-      <scroll-view class="relation-filter-scroll" scroll-x="true" enhanced="true" show-scrollbar="false">
+      <scroll-view class="relation-filter-scroll" type="list" scroll-x="true" enhanced="true" show-scrollbar="false">
         <view class="relation-filter-options"><view class="relation-filter-tag {{relatedStall == item.id ? 'active' : ''}}" wx:for="{{relatedStalls}}" wx:key="id" bindtap="selectRelatedStall" data-stall="{{item.id}}">{{item.name}}</view></view>
       </scroll-view>
     </view>
     <view class="relation-filter-row">
       <text class="relation-filter-label">标签</text>
       <view class="relation-filter-fixed relation-filter-tag {{relatedTag === '' ? 'active' : ''}}" bindtap="selectRelatedTag" data-tag="all">全部</view>
-      <scroll-view class="relation-filter-scroll" scroll-x="true" enhanced="true" show-scrollbar="false">
+      <scroll-view class="relation-filter-scroll" type="list" scroll-x="true" enhanced="true" show-scrollbar="false">
         <view class="relation-filter-options"><view class="relation-filter-tag {{relatedTag == item.id ? 'active' : ''}}" wx:for="{{relatedTags}}" wx:key="id" bindtap="selectRelatedTag" data-tag="{{item.id}}">{{item.name}}</view></view>
       </scroll-view>
     </view>
   </view>
 
-  <scroll-view scroll-y class="product-scroll-list" bindscrolltolower="loadMoreRelatedProducts">
+  <scroll-view type="list" scroll-y class="product-scroll-list" bindscrolltolower="loadMoreRelatedProducts">
     <view class="product-row" wx:for="{{filteredProducts}}" wx:key="id" bindtap="toggleRelated" data-id="{{item.id}}">
       <view class="checkbox {{item.selected ? 'checked' : ''}}"></view>
       <image class="row-img" src="{{item.coverUrl}}" mode="aspectFill"></image>
@@ -442,7 +581,10 @@
     <view class="modal-close" catchtap="closeBatchModal">×</view>
   </view>
 
-  <scroll-view scroll-y class="batch-scroll">
+  <scroll-view id="editor-batch-scroll" class="batch-scroll" type="list" scroll-y enhanced="{{editorSkyline}}" bindscroll="onEditorBatchScroll"
+    scroll-top="{{editorBatchScrollTop}}" scroll-with-animation="{{false}}"
+    capture-bind:touchstart="onEditorTouchStart" capture-bind:touchmove="onEditorTouchMove">
+    <view id="editor-batch-content" class="editor-batch-content">
     <view class="batch-section">
       <view class="batch-section-header">
         <view class="batch-section-title">选择颜色</view>
@@ -473,9 +615,24 @@
       <view class="batch-section-title" style="margin-bottom: 12px;">设置参数 (留空则不修改该项)</view>
       
       <view class="batch-inputs-row">
-        <input class="batch-input-wide" type="digit" placeholder="成本 (可选)" value="{{batchCost}}" bindinput="onInput" data-field="batchCost" />
-        <input wx:if="{{isAdmin}}" class="batch-input-wide" type="digit" placeholder="价格 (可选)" value="{{batchPrice}}" bindinput="onInput" data-field="batchPrice" />
-        <input class="batch-input-wide" type="number" placeholder="全部库存 (可选)" value="{{batchStock}}" bindinput="onInput" data-field="batchStock" />
+        <view id="editor-batch-cost" class="editor-input-slot editor-input-slot-batch">
+          <input class="batch-input-wide editor-slot-control" type="digit" placeholder="成本 (可选)" value="{{batchCost}}"
+            bindinput="onInput" data-field="batchCost" data-editor-slot="editor-batch-cost" data-editor-keyboard="digit" data-editor-surface="batch"
+            bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+            adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+        </view>
+        <view wx:if="{{isAdmin}}" id="editor-batch-price" class="editor-input-slot editor-input-slot-batch">
+          <input class="batch-input-wide editor-slot-control" type="digit" placeholder="价格 (可选)" value="{{batchPrice}}"
+            bindinput="onInput" data-field="batchPrice" data-editor-slot="editor-batch-price" data-editor-keyboard="digit" data-editor-surface="batch"
+            bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+            adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+        </view>
+        <view id="editor-batch-stock" class="editor-input-slot editor-input-slot-batch">
+          <input class="batch-input-wide editor-slot-control" type="number" placeholder="全部库存 (可选)" value="{{batchStock}}"
+            bindinput="onInput" data-field="batchStock" data-editor-slot="editor-batch-stock" data-editor-keyboard="number" data-editor-surface="batch"
+            bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+            adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+        </view>
       </view>
       
       <view class="batch-image-section">
@@ -487,6 +644,8 @@
           <text class="icon-camera">📷 选择图片</text>
         </view>
       </view>
+    </view>
+      <view wx:if="{{editorKeyboardSpaces.batch}}" style="height: {{editorKeyboardSpaces.batch}}px;" aria-hidden="true"></view>
     </view>
   </scroll-view>
 
@@ -503,7 +662,10 @@
     <view class="modal-close" catchtap="closeSizeModal">×</view>
   </view>
 
-  <scroll-view scroll-y class="size-scroll">
+  <scroll-view id="editor-size-scroll" class="size-scroll" type="list" scroll-y enhanced="{{editorSkyline}}" bindscroll="onEditorSizeScroll"
+    scroll-top="{{editorSizeScrollTop}}" scroll-with-animation="{{false}}"
+    capture-bind:touchstart="onEditorTouchStart" capture-bind:touchmove="onEditorTouchMove">
+    <view id="editor-size-content" class="editor-size-content">
     <!-- 尺码类型选择 -->
     <view class="size-section">
       <view class="section-header">
@@ -515,7 +677,12 @@
           <view class="delete-category" wx:if="{{canManageGlobalCatalog}}" catchtap="deleteSizeCategory" data-id="{{item.id}}">×</view>
         </view>
         <view class="add-category-input" wx:if="{{canManageGlobalCatalog}}">
-          <input class="category-input" placeholder="新增类型..." value="{{newCategoryName}}" bindinput="onInput" data-field="newCategoryName" />
+          <view id="editor-size-category" class="editor-input-slot editor-input-slot-category">
+            <input class="category-input editor-slot-control" placeholder="新增类型..." value="{{newCategoryName}}"
+              bindinput="onInput" data-field="newCategoryName" data-editor-slot="editor-size-category" data-editor-surface="size"
+              bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+              adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+          </view>
           <view class="btn-add-category" bindtap="addSizeCategory">+</view>
         </view>
       </view>
@@ -532,10 +699,17 @@
           <view class="delete-size" wx:if="{{canManageGlobalCatalog}}" catchtap="deleteSize" data-id="{{item.id}}" data-name="{{item.name}}">×</view>
         </view>
         <view class="add-size-input" wx:if="{{canManageGlobalCatalog}}">
-          <input class="size-input" placeholder="新增尺码..." value="{{newSizeName}}" bindinput="onInput" data-field="newSizeName" />
+          <view id="editor-size-name" class="editor-input-slot editor-input-slot-size">
+            <input class="size-input editor-slot-control" placeholder="新增尺码..." value="{{newSizeName}}"
+              bindinput="onInput" data-field="newSizeName" data-editor-slot="editor-size-name" data-editor-surface="size"
+              bindfocus="onEditorInputFocus" bindblur="onEditorInputBlur" bindkeyboardheightchange="onEditorInputKeyboardHeightChange"
+              adjust-position="{{!editorSkyline}}" always-embed="{{editorSkyline}}" hold-keyboard="{{editorSkyline}}" />
+          </view>
           <view class="btn-add-size" bindtap="addSize">+</view>
         </view>
       </view>
+    </view>
+      <view wx:if="{{editorKeyboardSpaces.size}}" style="height: {{editorKeyboardSpaces.size}}px;" aria-hidden="true"></view>
     </view>
   </scroll-view>
 
@@ -558,7 +732,7 @@
     <view class="manage-add-btn" bindtap="createStallFromModal">新增</view>
   </view>
 
-  <scroll-view scroll-y class="manage-scroll" style="width: 100%;" scroll-top="0" show-scrollbar="{{false}}" bindscrolltoupper="onManageScrollToUpper" bindscrolltolower="onManageScrollToLower">
+  <scroll-view type="list" scroll-y class="manage-scroll" style="width: 100%;" scroll-top="0" show-scrollbar="{{false}}" bindscrolltoupper="onManageScrollToUpper" bindscrolltolower="onManageScrollToLower">
     <!-- 搜索提示 -->
     <view class="manage-search-hint" wx:if="{{manageStallSearchKeyword && filteredStalls.length < allStalls.length}}">
       找到 {{filteredStalls.length}} 个结果
@@ -592,7 +766,7 @@
     <view class="manage-add-btn" bindtap="createTagFromModal">新增</view>
   </view>
 
-  <scroll-view scroll-y class="manage-scroll" style="width: 100%;" scroll-top="0" show-scrollbar="{{false}}" bindscrolltoupper="onManageScrollToUpper" bindscrolltolower="onManageScrollToLower">
+  <scroll-view type="list" scroll-y class="manage-scroll" style="width: 100%;" scroll-top="0" show-scrollbar="{{false}}" bindscrolltoupper="onManageScrollToUpper" bindscrolltolower="onManageScrollToLower">
     <!-- 搜索提示 -->
     <view class="manage-search-hint" wx:if="{{manageTagSearchKeyword && filteredTags.length < allTags.length}}">
       找到 {{filteredTags.length}} 个结果

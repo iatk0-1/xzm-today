@@ -29,7 +29,7 @@ function component({ fail = false } = {}) {
     { id: '2', type: 'AMOUNT', name: '满200减10', enabled: true },
     { id: '3', type: 'RATE', name: '三件九折', enabled: true }
   ];
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../components/productPromotions/index.js'), 'utf8'), {
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../pages/admin/components/productPromotions/index.js'), 'utf8'), {
     Component: value => { definition = value; },
     require(name) {
       if (name.endsWith('/api')) return {

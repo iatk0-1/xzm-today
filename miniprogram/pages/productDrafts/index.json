@@ -1,7 +1,10 @@
 {
   "navigationBarTitleText": "商品草稿",
+  "navigationStyle": "custom",
   "backgroundColor": "#f6f6f6",
-  "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "enablePullDownRefresh": false,
+  "disableScroll": false,
+  "renderer": "skyline",
+  "componentFramework": "glass-easel",
   "usingComponents": {}
 }

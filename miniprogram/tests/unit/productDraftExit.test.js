@@ -376,6 +376,35 @@ test('视频封面固定首位，普通图片删除和排序不取消勾选，�
   assert.equal(page.data.mediaList[0].x, 0);
 });
 
+test('Skyline 主图拖动保留视频首位，松手和取消都解锁表单滚动', () => {
+  const { page } = harness('../../pages/admin/admin.js');
+  page.setData({ editorSkyline: true, editorImageDragging: false, useVideoCover: true });
+  page.refreshGrid([{ id: 'a', url: 'a' }, { id: 'b', url: 'b' }, { id: 'c', url: 'c' }]);
+  page.captureDraftBaseline();
+  const photo = index => ({ currentTarget: { dataset: { index } } });
+  const touch = (clientX, clientY) => ({ identifier: 5, clientX, clientY });
+
+  page.onSkylineImageTouchStart({ ...photo(2), changedTouches: [touch(40, 240)] });
+  page.onDragStart(photo(2));
+  assert.equal(page.data.editorImageDragging, true);
+  page.onSkylineImageTouchMove({ touches: [touch(145, 135)] });
+  assert.equal(page.data.tempMoveX, 105);
+  assert.equal(page.data.tempMoveY, 0);
+  page.onDragEnd({ changedTouches: [touch(145, 135)] });
+  assert.equal(page.data.editorImageDragging, false);
+  assert.equal(page.data.useVideoCover, true);
+  assert.deepEqual(Array.from(page.data.mediaList, item => item.url), ['c', 'a', 'b']);
+  assert.equal(page.data.mediaList[0].x, 105);
+  assert.equal(page.data.draftDirty, true);
+
+  page.onDragStart({ ...photo(1), detail: { x: 210, y: 135 } });
+  page.onSkylineImageTouchMove({ touches: [touch(105, 240)] });
+  page.onDragCancel();
+  assert.equal(page.data.editorImageDragging, false);
+  assert.equal(page.data.dragIndex, -1);
+  assert.deepEqual(Array.from(page.data.mediaList, item => item.url), ['c', 'a', 'b']);
+});
+
 test('勾选已有视频自动取帧不上传，取消时隐藏封面，完成后重新勾选复用结果', async () => {
   let complete;
   let extracted = 0;

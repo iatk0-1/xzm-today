@@ -4,6 +4,7 @@ const { getErrorMessage } = require('../../utils/error');
 const { publishDraft } = require('../../utils/productDraftPublisher');
 const { createDraftPricingEditor, quickDraftFields } = require('./productDraftPricing');
 const { createDraftKeyboardTrace } = require('./draftKeyboardTrace');
+const { measureSkylineReveal, querySkylineNode } = require('../../utils/skylineKeyboard');
 
 const TYPES = [
   { value: '', label: '全部' }, { value: 'create', label: '普通新增' },
@@ -19,6 +20,8 @@ const KEYBOARD_HEIGHT_SETTLE_MS = 80;
 const KEYBOARD_FOCUS_FALLBACK_MS = 280;
 const KEYBOARD_SCROLL_SETTLE_WINDOW_MS = 1000;
 const KEYBOARD_TRACE_WINDOW_MS = 1800;
+const SKYLINE_KEYBOARD_SETTLE_MS = 220;
+const SKYLINE_KEYBOARD_FALLBACK_MS = 420;
 const DRAFT_INPUT_FIELDS = {
   article: { label: '货号', valueKey: 'articleNo' },
   price: { label: '售价', valueKey: 'priceInput' },
@@ -50,9 +53,10 @@ function isSameDraftInput(focus, { id, field }) {
 Page({
   data: { types: TYPES, typeIndex: 0, keyword: '', sessionId: '', box: '', items: [], total: 0, limit: 100,
     sortOrders: SORT_ORDERS, sortIndex: 0, importStall: '', stallChoices: ['全部档口'], stallIndex: 0,
-    loading: false, refreshing: false, deleting: false, hasMore: false, error: '', moreError: '',
+    loading: false, refreshing: false, refreshGestureActive: false, deleting: false, hasMore: false, error: '', moreError: '',
     selecting: false, selectedCount: 0, allSelected: false, selectingAll: false,
     inputFocused: false, keyboardSpace: 0, keyboardTraceEnabled: false,
+    navigationTitle: '商品草稿', statusBarHeight: 0, navigationRowHeight: 44, navigationHeight: 44, isSkyline: false,
     publishing: false, publishProgress: '', authorized: false },
 
   onLoad(options) {
@@ -61,15 +65,25 @@ Page({
     this._sourceRows = new Map();
     this._pricingEditor = createDraftPricingEditor();
     this._pricingModels = new Map(); this._pricingLoads = new Map(); this._pricingSaves = new Map();
-    this._draftWindowHeight = wx.getWindowInfo().windowHeight;
+    const { windowHeight, statusBarHeight = 0 } = wx.getWindowInfo();
+    const capsule = wx.getMenuButtonBoundingClientRect?.();
+    const navigationRowHeight = capsule?.height > 0 && capsule.top >= statusBarHeight
+      ? capsule.height + 2 * (capsule.top - statusBarHeight) : 44;
+    this._draftWindowHeight = windowHeight;
+    this._draftScrollTop = 0;
+    this._draftSkylineKeyboardHeights = new Map();
     this._draftKeyboardListener = event => this.onDraftKeyboardHeightChange(event);
     wx.onKeyboardHeightChange(this._draftKeyboardListener);
     const box = options.box === 'public' ? 'public' : '';
     if (box) this._draftKeyboardTrace = createDraftKeyboardTrace(this, wx);
     this.setData({ box, sessionId: box ? '' : options.sessionId || '', types: box ? TYPES.slice(0, 2) : TYPES,
+      navigationTitle: box ? '公共草稿箱' : '商品草稿', statusBarHeight, navigationRowHeight,
+      navigationHeight: statusBarHeight + navigationRowHeight, isSkyline: this.renderer === 'skyline',
       keyboardTraceEnabled: !!this._draftKeyboardTrace });
-    this.writeDraftKeyboardTrace('键盘诊断已开启', { baselineWindowHeight: this._draftWindowHeight });
-    if (box) wx.setNavigationBarTitle({ title: '公共草稿箱' });
+    this.writeDraftKeyboardTrace('键盘诊断已开启', { baselineWindowHeight: windowHeight, renderer: this.renderer });
+  },
+  onDraftNavigateBack() {
+    wx.navigateBack({ fail: () => wx.reLaunch({ url: '/pages/user/user' }) });
   },
   async onShow() {
     this._draftPageHidden = false;
@@ -93,6 +107,7 @@ Page({
     this._draftKeyboardTrace?.stop();
     this._draftTraceUntil = 0;
     this._draftTraceTarget = null;
+    this._draftInputTouch = null;
     this._draftTraceKeyboardSeq = undefined;
     this._draftTraceTouchSeq = undefined;
     this._draftPageHidden = true;
@@ -141,14 +156,15 @@ Page({
     const copied = await this._draftKeyboardTrace.copy();
     wx.showToast({ title: copied ? '诊断日志已复制' : '诊断日志复制失败', icon: 'none' });
   },
-  async onPullDownRefresh() {
+  async onDraftListRefresh() {
+    if (this.data.refreshGestureActive) return;
+    this.setData({ refreshGestureActive: true });
     try {
       if (!this.data.refreshing) await this.reload();
     } finally {
-      wx.stopPullDownRefresh();
+      if (!this._unloaded) this.setData({ refreshGestureActive: false });
     }
   },
-  onReachBottom() { return this.loadMore(); },
   onKeywordInput(e) { this.setData({ keyword: e.detail.value }); },
   search() { this.reload(); },
   clearSearch() { this.setData({ keyword: '' }); this.reload(); },
@@ -170,6 +186,7 @@ Page({
 
   async reload({ sortIndex, importStall, stallIndex } = {}) {
     if (!this.data.authorized || this.isBatchBusy()) return;
+    this._draftInputTouch = null;
     const focus = this._draftInputFocus;
     if (focus?.id !== undefined) {
       focus.userScrolling = true;
@@ -252,22 +269,44 @@ Page({
     clearTimeout(this._draftKeyboardCheck);
     const { id, field } = e.currentTarget.dataset;
     const type = field === 'price' || field === 'cost' ? 'digit' : 'text';
-    const focus = { id, field, value: e.detail?.value, height: 0, revision: 0 };
+    const touch = this._draftInputTouch;
+    this._draftInputTouch = null;
+    // iOS 可能先回滑，再派发 focus。用手指按下时的位置做基准。
+    const anchor = !this.data.isSkyline && isSameDraftInput(touch, { id, field }) && Date.now() - touch.at <= KEYBOARD_SCROLL_SETTLE_WINDOW_MS
+      ? touch.scrollTop : undefined;
+    const focus = { id, field, value: e.detail?.value, height: 0, revision: 0, anchor, keyboardType: type };
     this._draftInputFocus = focus;
     if (!this.data.inputFocused) this.setData({ inputFocused: true });
     const previous = this._draftKeyboardFallback;
     const reportedHeight = Math.max(0, Number(e.detail?.height) || 0);
-    const height = this._draftKeyboardHeight || reportedHeight || (previous?.type === type ? previous.height : 0);
+    const globalHeight = this._draftKeyboardHeight ?? 0;
+    const freshHeight = globalHeight > 0 && (this._draftSkylineKeyboardType === type
+      || (isSameDraftInput(touch, focus) && this._draftKeyboardHeightAt >= touch.at));
+    const skylineFallback = this.data.isSkyline && !freshHeight && reportedHeight > 0;
+    if (this.data.isSkyline) {
+      this._draftSkylineKeyboardType = type;
+      if (freshHeight) this._draftSkylineKeyboardHeights.set(type, globalHeight);
+    }
+    const height = this.data.isSkyline ? (freshHeight ? globalHeight
+      : skylineFallback ? this._draftSkylineKeyboardHeights.get(type) || reportedHeight : 0)
+      : this._draftKeyboardHeight || reportedHeight || (previous?.type === type ? previous.height : 0);
     if (this._draftKeyboardTrace) {
       const input = { id, field };
       this._draftTraceTarget = input;
       focus.traceSeq = this.writeDraftKeyboardTrace('输入框聚焦', { ...this.describeDraftInput(input, e.detail?.value),
         keyboardType: type, reportedHeight, globalHeight: this._draftKeyboardHeight ?? 0,
-        fallbackHeight: previous?.height, heightUsed: height, scrollTop: this._draftScrollTop });
+        fallbackHeight: skylineFallback ? height : previous?.height, heightUsed: height, scrollTop: this._draftScrollTop, anchor,
+        alwaysEmbed: true, scrollSurface: '卡片列表', renderer: this.renderer });
       this.trackDraftInput(input, '输入框聚焦');
     }
-    if (reportedHeight && !this._draftKeyboardHeight) this._draftKeyboardFallback = { type, height: reportedHeight };
-    if (height > 0) this.updateDraftKeyboardHeight(focus, height, KEYBOARD_FOCUS_FALLBACK_MS, '输入框聚焦');
+    if (!this.data.isSkyline && reportedHeight && !this._draftKeyboardHeight) {
+      this._draftKeyboardFallback = { type, height: reportedHeight };
+    }
+    if (height > 0) {
+      const delay = this.data.isSkyline ? (skylineFallback ? SKYLINE_KEYBOARD_FALLBACK_MS : SKYLINE_KEYBOARD_SETTLE_MS)
+        : KEYBOARD_FOCUS_FALLBACK_MS;
+      this.updateDraftKeyboardHeight(focus, height, delay, skylineFallback ? '等待键盘实际高度，保留兜底' : '输入框聚焦');
+    }
   },
   onDraftKeyboardHeightChange(e) {
     if (this._unloaded || this._draftPageHidden) return;
@@ -275,8 +314,13 @@ Page({
     const previousHeight = this._draftKeyboardHeight;
     // 键盘高度可能先于新输入框的 focus，也可能落在两个输入框的交接间隙。
     this._draftKeyboardHeight = height;
+    if (previousHeight !== height) this._draftKeyboardHeightAt = Date.now();
     this._draftKeyboardFallback = null;
     const focus = this._draftInputFocus;
+    if (this.data.isSkyline && height > 0 && focus
+      && (!this._draftInputTouch || isSameDraftInput(focus, this._draftInputTouch))) {
+      this._draftSkylineKeyboardHeights.set(focus.keyboardType, height);
+    }
     if (this._draftKeyboardTrace) {
       this._draftTraceKeyboardSeq = this.writeDraftKeyboardTrace('微信报告键盘高度', { fromHeight: previousHeight ?? 0, toHeight: height,
         delta: height - (previousHeight ?? 0), duration: e.duration, focusSeq: focus?.traceSeq, field: focus?.field,
@@ -293,6 +337,7 @@ Page({
     if (!height) {
       focus.revision++;
       focus.userScrolling = false;
+      focus.anchor = undefined;
       this.writeDraftKeyboardTrace('取消待执行测量', { trigger: '键盘高度归零', focusSeq: focus.traceSeq });
     } else if (!focus.userScrolling) {
       this.queueDraftKeyboardCheck(focus, delay, trigger);
@@ -302,6 +347,7 @@ Page({
   },
   queueDraftKeyboardCheck(focus, delay = KEYBOARD_HEIGHT_SETTLE_MS, trigger) {
     clearTimeout(this._draftKeyboardCheck);
+    if (this.data.isSkyline) delay = Math.max(SKYLINE_KEYBOARD_SETTLE_MS, delay);
     const revision = ++focus.revision;
     this.writeDraftKeyboardTrace('安排避让测量', { trigger, focusSeq: focus.traceSeq, revision, delay, height: focus.height });
     this._draftKeyboardCheck = setTimeout(() => this.revealDraftInput(focus, revision, false, trigger), delay);
@@ -310,83 +356,171 @@ Page({
     const generation = this._generation;
     const lastScrollTop = this._draftScrollTop;
     const isCurrent = () => !this._unloaded && !this._draftPageHidden && generation === this._generation && this._draftInputFocus === focus
-      && focus.revision === revision && !focus.userScrolling;
+      && focus.revision === revision && !focus.userScrolling
+      && (!this.data.isSkyline || !this._draftInputTouch || isSameDraftInput(focus, this._draftInputTouch));
     if (!isCurrent()) {
       this.writeDraftKeyboardTrace('略过测量', { trigger, focusSeq: focus.traceSeq, revision, reason: '焦点、页面或测量已变更' });
+      return;
+    }
+    if (this.data.isSkyline) {
+      this.revealSkylineDraftInput(focus, revision, isCurrent, spaceAdded, trigger);
       return;
     }
     const selector = focus.field === 'search' ? '#draft-search-input' : `#draft-${focus.field}-${focus.id}-input`;
     const query = wx.createSelectorQuery();
     query.select(selector).boundingClientRect();
-    query.select('#draft-page').boundingClientRect();
-    query.selectViewport().scrollOffset();
+    query.select('#draft-content').boundingClientRect();
+    query.select('#draft-list').fields({ rect: true, scrollOffset: true });
+    query.select('#draft-list').node();
     this.writeDraftKeyboardTrace('开始测量', { trigger, focusSeq: focus.traceSeq, revision, selector, spaceAdded, lastScrollTop });
-    query.exec(([input, page, viewport]) => {
-      if (!isCurrent() || !input || !page || !viewport) {
+    query.exec(([input, content, list, scroller]) => {
+      if (!isCurrent() || !input || !content || !list || !scroller?.node) {
         this.writeDraftKeyboardTrace('测量结果弃用', { trigger, focusSeq: focus.traceSeq, revision,
-          current: isCurrent(), inputTop: input?.top, inputBottom: input?.bottom, pageBottom: page?.bottom,
-          measuredScrollTop: viewport?.scrollTop, inputFound: !!input, pageFound: !!page, viewportFound: !!viewport });
+          current: isCurrent(), inputTop: input?.top, inputBottom: input?.bottom, contentBottom: content?.bottom,
+          measuredScrollTop: list?.scrollTop, inputFound: !!input, listFound: !!list, scrollNodeFound: !!scroller?.node });
         return;
       }
       const windowHeight = wx.getWindowInfo().windowHeight;
-      const keyboardTop = Math.min(windowHeight, this._draftWindowHeight - focus.height);
-      // 键盘会覆盖视口或缩小视口。按实际遮住的距离移动，已露出的输入框原地待着。
+      const keyboardTop = Math.min(list.bottom, windowHeight, this._draftWindowHeight - focus.height);
       const covered = input.bottom - keyboardTop;
-      const distance = Math.min(Math.ceil(covered), Math.floor(input.top));
-      const canScroll = distance > 0 && Number.isFinite(viewport.scrollTop);
+      const scrollTop = Math.max(0, list.scrollTop);
+      // 以点下时的列表位置为基准。只增加在那个位置会被键盘挡住的距离。
+      const restoreDistance = (focus.anchor ?? scrollTop) - scrollTop;
+      const distance = Math.max(-scrollTop, Math.min(Math.max(Math.ceil(covered), restoreDistance),
+        Math.max(0, Math.floor(input.top - list.top))));
+      const canScroll = Math.abs(distance) >= 1 && Number.isFinite(list.scrollTop);
       this.writeDraftKeyboardTrace('避让测量结果', { trigger, focusSeq: focus.traceSeq, revision,
-        inputTop: input.top, inputBottom: input.bottom, pageBottom: page.bottom, measuredScrollTop: viewport.scrollTop,
+        inputTop: input.top, inputBottom: input.bottom, contentBottom: content.bottom, listTop: list.top, listBottom: list.bottom,
+        measuredScrollTop: list.scrollTop,
         lastReportedScrollTop: this._draftScrollTop, baselineWindowHeight: this._draftWindowHeight, windowHeight,
-        keyboardHeight: focus.height, keyboardTop, covered, distance, keyboardSpace: this.data.keyboardSpace, canScroll,
-        decision: canScroll ? '输入框被挡，计算滚动' : (covered <= 0 ? '输入框露出，页面不动' : '测量不足以安全滚动') });
+        keyboardHeight: focus.height, keyboardTop, covered, anchor: focus.anchor, restoreDistance, distance,
+        keyboardSpace: this.data.keyboardSpace, canScroll,
+        decision: canScroll ? (restoreDistance >= Math.ceil(covered) ? '恢复点击前的位置' : '输入框被挡，计算滚动')
+          : (covered <= 0 ? '输入框露出，页面不动' : '测量不足以安全滚动') });
       if (!canScroll) return;
       // 查询返回前页面位置可能已变，先抛掉旧坐标，避免旧目标把页面往回拉。
-      if (lastScrollTop !== this._draftScrollTop && Math.abs(this._draftScrollTop - viewport.scrollTop) > 1) {
-        this.writeDraftKeyboardTrace('测量结果弃用', { trigger, focusSeq: focus.traceSeq, revision, reason: '查询期间页面滚动位置已变' });
-        if (Date.now() <= focus.checkUntil) this.queueDraftKeyboardCheck(focus, undefined, '测量期间页面滚动');
+      if (lastScrollTop !== this._draftScrollTop && Math.abs(this._draftScrollTop - list.scrollTop) > 1) {
+        this.writeDraftKeyboardTrace('测量结果弃用', { trigger, focusSeq: focus.traceSeq, revision, reason: '查询期间列表滚动位置已变' });
+        if (Date.now() <= focus.checkUntil) this.queueDraftKeyboardCheck(focus, undefined, '测量期间列表滚动');
         return;
       }
       // 只在自然页尾不够滚时留空间，且按收键盘后的视口算，避免收起时夹回去。
-      const extra = Math.ceil(this._draftWindowHeight + distance - page.bottom);
-      if (!spaceAdded && extra > 0) {
+      const extra = Math.ceil(list.bottom + distance - content.bottom);
+      if (!spaceAdded && distance > 0 && extra > 0) {
         const keyboardSpace = this.data.keyboardSpace + extra;
         this.writeDraftKeyboardTrace('增加页底留白', { focusSeq: focus.traceSeq, fromSpace: this.data.keyboardSpace, toSpace: keyboardSpace });
         this.setData({ keyboardSpace }, () => this.revealDraftInput(focus, revision, true, '页底留白渲染完成'));
       } else {
-        const scrollTop = Math.max(0, viewport.scrollTop) + distance;
-        const options = { scrollTop, duration: 0 };
-        if (this._draftKeyboardTrace) {
-          const seq = this.writeDraftKeyboardTrace('程序请求滚动', { trigger, focusSeq: focus.traceSeq,
-            fromScrollTop: viewport.scrollTop, toScrollTop: scrollTop, delta: scrollTop - viewport.scrollTop, duration: options.duration });
-          this._draftTraceCommand = { seq, at: Date.now(), focusSeq: focus.traceSeq, from: viewport.scrollTop, to: scrollTop };
-          options.success = () => this.writeDraftKeyboardTrace('程序滚动接口成功', { commandSeq: seq });
-          options.fail = () => this.writeDraftKeyboardTrace('程序滚动接口失败', { commandSeq: seq });
-          this.trackDraftInput(focus, '程序请求滚动');
-        }
-        wx.pageScrollTo(options);
+        this.scrollDraftInput(focus, scroller.node, list.scrollTop, scrollTop + distance, trigger);
       }
     });
   },
+  queryDraftSkylineNode(selector, method, callback) {
+    querySkylineNode(this, wx, selector, method, callback);
+  },
+  revealSkylineDraftInput(focus, revision, isCurrent, spaceAdded, trigger) {
+    const { height, id, field } = focus;
+    if (!(height > 0) || focus.skylineHandledHeight === height) return;
+    const scrollTop = this._draftScrollTop;
+    const windowHeight = wx.getWindowInfo().windowHeight;
+    const keyboardTop = Math.min(windowHeight, this._draftWindowHeight - height);
+    const listTop = this.data.navigationHeight;
+    const selector = field === 'search' ? '#draft-search-slot' : `#draft-${field}-${id}-slot`;
+    const retry = reason => {
+      this.writeDraftKeyboardTrace('测量结果弃用', { trigger, focusSeq: focus.traceSeq, revision,
+        renderer: 'skyline', reason, measuredScrollTop: scrollTop, lastReportedScrollTop: this._draftScrollTop });
+      if (Date.now() <= focus.checkUntil) this.queueDraftKeyboardCheck(focus, undefined, '重新测量输入框位置');
+    };
+    const isAtMeasuredPosition = () => {
+      if (!isCurrent()) return false;
+      if (Math.abs(this._draftScrollTop - scrollTop) <= 1) return true;
+      retry('测量期间列表位置变化');
+      return false;
+    };
+    this.queryDraftSkylineNode(selector, 'boundingClientRect', (input, error) => {
+      if (!isAtMeasuredPosition()) return;
+      if (!Number.isFinite(input?.bottom) || !Number.isFinite(input?.top)) {
+        retry(error || '输入框容器缺少坐标');
+        return;
+      }
+      const { covered, distance } = measureSkylineReveal(input, listTop, keyboardTop);
+      this.writeDraftKeyboardTrace('避让测量结果', { trigger, focusSeq: focus.traceSeq, revision, renderer: 'skyline',
+        inputTop: input.top, inputBottom: input.bottom, listTop, listBottom: windowHeight,
+        measuredScrollTop: scrollTop, keyboardHeight: height, keyboardTop, covered, distance,
+        keyboardSpace: this.data.keyboardSpace, canScroll: distance > 0,
+        decision: distance > 0 ? '输入框被挡，计算向上避让' : '保持列表位置' });
+      if (!(distance > 0)) return;
+
+      const scroll = scroller => {
+        if (!isAtMeasuredPosition()) return;
+        focus.skylineHandledHeight = height;
+        this.scrollDraftInput(focus, scroller, scrollTop, scrollTop + distance, trigger);
+      };
+      this.queryDraftSkylineNode('#draft-content', 'boundingClientRect', (content, contentError) => {
+        if (!isAtMeasuredPosition()) return;
+        if (!Number.isFinite(content?.bottom)) {
+          retry(contentError || '列表内容缺少高度');
+          return;
+        }
+        const extra = Math.ceil(windowHeight + distance - content.bottom);
+        if (!spaceAdded && extra > 0) {
+          const keyboardSpace = this.data.keyboardSpace + extra;
+          this.writeDraftKeyboardTrace('增加页底留白', { focusSeq: focus.traceSeq,
+            fromSpace: this.data.keyboardSpace, toSpace: keyboardSpace });
+          this.setData({ keyboardSpace }, () => this.revealDraftInput(focus, revision, true, '页底留白渲染完成'));
+        } else if (this._draftSkylineScroller) {
+          scroll(this._draftSkylineScroller);
+        } else {
+          this.queryDraftSkylineNode('#draft-list', 'node', (result, nodeError) => {
+            if (!isAtMeasuredPosition()) return;
+            if (typeof result?.node?.scrollTo !== 'function') {
+              retry(nodeError || '没有可用的滚动控制器');
+              return;
+            }
+            this._draftSkylineScroller = result.node;
+            scroll(result.node);
+          });
+        }
+      });
+    });
+  },
+  scrollDraftInput(focus, scroller, fromScrollTop, toScrollTop, trigger) {
+    const at = Date.now();
+    const command = { at, focus, from: fromScrollTop, to: toScrollTop };
+    this._draftScrollCommand = command;
+    if (this._draftKeyboardTrace) {
+      command.seq = this.writeDraftKeyboardTrace('程序请求滚动', { trigger, focusSeq: focus.traceSeq,
+        fromScrollTop, toScrollTop, delta: toScrollTop - fromScrollTop, duration: 0, surface: '卡片列表' });
+      this.trackDraftInput(focus, '程序请求滚动');
+    }
+    scroller.scrollTo({ top: toScrollTop, animated: false });
+  },
   onPageScroll(e) {
-    const top = e?.scrollTop;
+    if (this.isDraftKeyboardTraceActive()) this.writeDraftKeyboardTrace('页面根滚动', { scrollTop: e.scrollTop });
+  },
+  onDraftListScroll(e) {
+    const top = e.detail?.scrollTop;
     if (Number.isFinite(top)) {
       const previous = this._draftScrollTop;
       this._draftScrollTop = top;
       const focus = this._draftInputFocus;
+      const delta = Number.isFinite(previous) ? top - previous : undefined;
+      const command = this._draftScrollCommand;
+      const recentCommand = command && command.focus === focus && Date.now() - command.at <= 300;
+      const commandMatches = recentCommand && Math.sign(delta) === Math.sign(command.to - command.from)
+        && top >= Math.min(command.from, command.to) - 1 && top <= Math.max(command.from, command.to) + 1;
       if (this.isDraftKeyboardTraceActive()) {
-        const delta = Number.isFinite(previous) ? top - previous : undefined;
-        const command = this._draftTraceCommand;
-        const recentCommand = command && command.focusSeq === focus?.traceSeq && Date.now() - command.at <= 650;
-        const commandMatches = recentCommand && delta > 0 && top >= command.from && top <= command.to + 1;
         this.writeDraftKeyboardTrace('页面实际滚动', { focusSeq: focus?.traceSeq, target: this._draftTraceTarget,
           fromScrollTop: previous, toScrollTop: top, delta, direction: delta < 0 ? '卡片向下' : delta > 0 ? '卡片向上' : '无位移或首帧',
           trigger: focus?.userScrolling ? '检测到手指拖动' : commandMatches ? '与最近程序请求同向' : '未匹配程序请求或拖动',
           latestCommandSeq: recentCommand ? command.seq : undefined, latestKeyboardSeq: this._draftTraceKeyboardSeq,
-          latestTouchSeq: this._draftTraceTouchSeq, keyboardHeight: this._draftKeyboardHeight ?? 0 });
+          latestTouchSeq: this._draftTraceTouchSeq, keyboardHeight: this._draftKeyboardHeight ?? 0, surface: '卡片列表' });
       }
-      // 个别客户端切换键盘后仍会继续回滑。只在过渡期间等回滑停稳再量一次。
-      if (focus?.height && !focus.userScrolling && Date.now() <= focus.checkUntil && previous - top > 1) {
-        this.queueDraftKeyboardCheck(focus, undefined, '页面实际向下回滑');
+      if (!this.data.isSkyline && focus?.height && !focus.userScrolling && !this._draftPageHidden
+        && Date.now() <= focus.checkUntil && !commandMatches) {
+        if (delta < -1 || (delta && Math.abs(focus.anchor - top) >= 1)) {
+          this.queueDraftKeyboardCheck(focus, undefined, '列表在键盘切换时移动');
+        }
       }
     }
     this.trimDraftKeyboardSpace();
@@ -396,19 +530,27 @@ Page({
     if (!space || this.data.inputFocused || this._checkingKeyboardSpace || this._unloaded) return;
     const generation = this._generation;
     this._checkingKeyboardSpace = true;
-    const query = wx.createSelectorQuery();
-    query.select('#draft-page').boundingClientRect();
-    query.exec(([page]) => {
+    const scrollTop = this._draftScrollTop;
+    const finish = (content, list) => {
       this._checkingKeyboardSpace = false;
-      const canTrim = !this._unloaded && generation === this._generation && !this.data.inputFocused
-        && space === this.data.keyboardSpace && page?.bottom - space >= this._draftWindowHeight;
-      this.writeDraftKeyboardTrace('检查页底留白', { space, pageBottom: page?.bottom,
-        naturalPageBottom: page ? page.bottom - space : undefined, baselineWindowHeight: this._draftWindowHeight, canTrim });
+      const canTrim = !this._unloaded && generation === this._generation && !this.data.inputFocused && scrollTop === this._draftScrollTop
+        && space === this.data.keyboardSpace && content?.bottom - space >= list?.bottom;
+      this.writeDraftKeyboardTrace('检查页底留白', { space, contentBottom: content?.bottom, listBottom: list?.bottom,
+        naturalContentBottom: content ? content.bottom - space : undefined, canTrim });
       if (canTrim) {
         this.writeDraftKeyboardTrace('清除页底留白', { fromSpace: space, toSpace: 0, scrollTop: this._draftScrollTop });
         this.setData({ keyboardSpace: 0 });
       }
-    });
+    };
+    if (this.data.isSkyline) {
+      this.queryDraftSkylineNode('#draft-content', 'boundingClientRect', content => finish(content,
+        { bottom: wx.getWindowInfo().windowHeight }));
+    } else {
+      const query = wx.createSelectorQuery();
+      query.select('#draft-content').boundingClientRect();
+      query.select('#draft-list').boundingClientRect();
+      query.exec(([content, list]) => finish(content, list));
+    }
   },
   onDraftInputBlur(e) {
     const input = e.currentTarget.dataset;
@@ -417,7 +559,7 @@ Page({
     if (this._draftKeyboardTrace) {
       this.writeDraftKeyboardTrace('输入框失焦', { ...this.describeDraftInput(input, e.detail?.value), current,
         focusSeq: current ? focus.traceSeq : undefined, scrollTop: this._draftScrollTop });
-      if (current) this.trackDraftInput(input, '输入框失焦');
+      if (current && !this._draftInputTouch) this.trackDraftInput(input, '输入框失焦');
     }
     if (!current) return;
     this._draftInputFocus = null;
@@ -435,11 +577,12 @@ Page({
   },
   onDraftTouchStart(e) {
     this._draftTouchStartY = e.touches?.[0]?.clientY;
-    this._dismissDraftOnTap = this.data.inputFocused && !e.target.dataset?.draftInput;
-    if (!this._draftKeyboardTrace) return;
     const input = e.target.dataset;
-    if (input?.draftInput && DRAFT_INPUT_FIELDS[input.field]) {
-      const target = { id: input.id, field: input.field };
+    this._dismissDraftOnTap = this.data.inputFocused && !input?.draftInput;
+    const target = input?.draftInput && DRAFT_INPUT_FIELDS[input.field] ? { id: input.id, field: input.field } : null;
+    this._draftInputTouch = target ? { ...target, at: Date.now(), scrollTop: Math.max(0, this._draftScrollTop ?? 0) } : null;
+    if (!this._draftKeyboardTrace) return;
+    if (target) {
       this._draftTraceTarget = target;
       this._draftTraceTouchSeq = this.writeDraftKeyboardTrace('手指点输入框', {
         ...this.describeDraftInput(target), y: this._draftTouchStartY, scrollTop: this._draftScrollTop });
@@ -449,12 +592,22 @@ Page({
     }
   },
   onDraftTouchMove(e) {
-    const focus = this._draftInputFocus;
     const y = e.touches?.[0]?.clientY;
-    if (focus && !focus.userScrolling && Math.abs(y - this._draftTouchStartY) >= 8) {
-      focus.userScrolling = true;
-      clearTimeout(this._draftKeyboardCheck);
-      this._draftTraceTouchSeq = this.writeDraftKeyboardTrace('手指拖动，取消待执行测量', { focusSeq: focus.traceSeq, fromY: this._draftTouchStartY, toY: y });
+    if (!(Math.abs(y - this._draftTouchStartY) >= 8)) return;
+    this._draftInputTouch = null;
+    const focus = this._draftInputFocus;
+    if (!focus || focus.userScrolling) return;
+    focus.userScrolling = true;
+    focus.anchor = undefined;
+    clearTimeout(this._draftKeyboardCheck);
+    this._draftTraceTouchSeq = this.writeDraftKeyboardTrace('手指拖动，取消待执行测量', {
+      focusSeq: focus.traceSeq, trigger: '触摸位移', fromY: this._draftTouchStartY, toY: y });
+  },
+  onDraftListDragStart(e) {
+    // iOS 增强列表会在点输入框时也派发 dragstart，实际手势由 touchmove 确认。
+    if (this.isDraftKeyboardTraceActive()) {
+      this.writeDraftKeyboardTrace('列表报告拖动开始', { focusSeq: this._draftInputFocus?.traceSeq,
+        scrollTop: e.detail?.scrollTop ?? this._draftScrollTop, latestTouchSeq: this._draftTraceTouchSeq });
     }
   },
   dismissDraftKeyboardOnTap(e) {
@@ -467,6 +620,7 @@ Page({
       this.writeDraftKeyboardTrace('收键盘接口成功', { focusSeq: focus?.traceSeq, stale });
       if (stale) return;
       this._draftInputFocus = null;
+      this._draftInputTouch = null;
       this._draftKeyboardHeight = 0;
       this._draftKeyboardFallback = null;
       clearTimeout(this._draftKeyboardCheck);

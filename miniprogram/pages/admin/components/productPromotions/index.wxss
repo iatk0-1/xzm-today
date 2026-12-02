@@ -3,9 +3,11 @@
 .promotion-title button{margin:0;font-size:24rpx;flex-shrink:0}
 .promotion-line{margin-top:16rpx;font-size:27rpx;word-break:break-all}
 .promotion-tip{margin:14rpx 0;color:#717780;font-size:24rpx;line-height:1.7}
-.promotion-mask{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:1200;display:flex;align-items:flex-end}
+.promotion-mask{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.45);z-index:1200;display:flex;flex-direction:column;justify-content:flex-end}
+.promotion-backdrop{flex:1}
 .promotion-panel{width:100%;box-sizing:border-box;background:#fff;padding:32rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));border-radius:24rpx 24rpx 0 0}
 .promotion-scroll{max-height:70vh;margin-top:20rpx}
+.promotion-scroll-skyline{height:70vh}
 .promotion-label{font-size:26rpx;margin:24rpx 0 12rpx;color:#424951}
 .promotion-input,.promotion-picker{background:#f5f6f7;border-radius:10rpx;padding:20rpx;font-size:28rpx;min-height:42rpx;line-height:42rpx}
 .promotion-switch{display:flex;align-items:center;justify-content:space-between;margin-top:24rpx;font-size:27rpx}
@@ -13,7 +15,8 @@
 .promotion-error{padding:20rpx 0;font-size:26rpx;color:#c83337;line-height:1.6}
 
 .promotion-rule-row{display:flex;align-items:center;gap:10rpx;margin-bottom:16rpx;font-size:26rpx;white-space:nowrap}
-.promotion-rule-input{min-width:0;flex:1;box-sizing:border-box;padding:16rpx 10rpx;min-height:72rpx;border-radius:10rpx;background:#f5f6f7;text-align:center;font-size:28rpx}
+.promotion-rule-slot{min-width:0;flex:1}
+.promotion-rule-input{width:100%;min-width:0;box-sizing:border-box;padding:16rpx 10rpx;min-height:72rpx;border-radius:10rpx;background:#f5f6f7;text-align:center;font-size:28rpx}
 .promotion-rule-remove{width:60rpx;min-width:60rpx;margin:0;padding:0;line-height:72rpx;background:transparent;color:#c83337;font-size:40rpx}
 .promotion-rule-remove::after{border:0}
 .promotion-rule-add{margin:8rpx 0 20rpx;background:#f0faf4;color:#078c48;border:1rpx dashed #9bd8b5;font-size:28rpx}

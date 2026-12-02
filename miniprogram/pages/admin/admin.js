@@ -14,15 +14,31 @@ const finance = require('../../utils/managerFinance');
 const { binding: promotionBinding, fromSelection: promotionsFromSelection } = require('../../utils/productPromotions');
 const { scheduleSummary } = require('../../utils/productSchedule');
 const { DEFAULT_SAMPLE_NOTICE, DEFAULT_PURCHASE_NOTICE, getPurchaseNotice } = require('../../utils/purchaseNotice');
+const { createSkylineKeyboard } = require('../../utils/skylineKeyboard');
 
 // 拖拽网格配置
 const ITEM_SIZE = 105;
 const COLUMNS = 3;
 const MAX_PRODUCT_IMAGES = 99;
 const MAX_MEDIA_PICK_COUNT = 20;
+const EDITOR_SCROLL_SURFACES = {
+  form: { scroll: '#editor-form-scroll', content: '#editor-form-content',
+    getBounds: page => ({ top: page.data.editorNavigationHeight, bottom: wx.getWindowInfo().windowHeight }),
+    scrollTopKey: 'editorFormScrollTop' },
+  batch: { scroll: '#editor-batch-scroll', content: '#editor-batch-content', scrollTopKey: 'editorBatchScrollTop' },
+  size: { scroll: '#editor-size-scroll', content: '#editor-size-content', scrollTopKey: 'editorSizeScrollTop' },
+};
+
+function titleMeasureLines(title) {
+  return String(title ?? '').split(/\r\n?|\n/);
+}
 
 const pageDefinition = {
   data: {
+    editorSkyline: false,
+    editorNavigationHeight: 64,
+    editorImageDragging: false,
+    editorKeyboardSpaces: { form: 0, batch: 0, size: 0 },
     videoUrl: '',
     videoThumbPath: '',
     useVideoCover: false,
@@ -57,6 +73,7 @@ const pageDefinition = {
     promotions: null,
     titleContentHeight: 0,
     titleMaxHeight: 150,
+    titleLines: [''],
     selectedStalls: [],
     selectedTags: [],
     stallSearchKeyword: '',
@@ -151,6 +168,22 @@ const pageDefinition = {
       wx.showToast({ title: '直播功能已下线', icon: 'none' });
       return;
     }
+    if (this.renderer === 'skyline') {
+      const { statusBarHeight = 20 } = wx.getWindowInfo();
+      const capsule = wx.getMenuButtonBoundingClientRect?.();
+      const navigationHeight = capsule?.height > 0 && capsule.top >= statusBarHeight
+        ? capsule.height + 2 * (capsule.top - statusBarHeight) : 44;
+      this.setData({ editorSkyline: true, editorNavigationHeight: statusBarHeight + navigationHeight });
+      const environment = wx.getAccountInfoSync?.()?.miniProgram?.envVersion;
+      const shouldTrace = environment === 'develop' || environment === 'trial';
+      this._editorKeyboard = createSkylineKeyboard(this, wx, EDITOR_SCROLL_SURFACES, {
+        onTrace: shouldTrace ? (event, details) => console.log('[商品编辑键盘]', event, details) : undefined
+      });
+      this._editorKeyboardHeightListener = e => {
+        if (!this._editorKeyboardHidden) this._editorKeyboard.heightChanged(e);
+      };
+      wx.onKeyboardHeightChange(this._editorKeyboardHeightListener);
+    }
     this._productLoadFailed = false;
     try {
       await auth.ensureAuthenticated({ silent: true });
@@ -216,7 +249,18 @@ const pageDefinition = {
     }
   },
 
+  onShow() {
+    this._editorKeyboardHidden = false;
+  },
+  onHide() {
+    this._editorKeyboardHidden = true;
+    this._editorKeyboard?.hide();
+  },
+
   onUnload() {
+    this._editorKeyboard?.dispose();
+    if (this._editorKeyboardHeightListener) wx.offKeyboardHeightChange(this._editorKeyboardHeightListener);
+    clearTimeout(this._bundleGroupFocusTimer);
     this._videoCoverDisposed = true;
     this.closeRelatedModal();
     // 页面卸载只清理退出提醒，草稿只能由用户主动保存。
@@ -225,6 +269,20 @@ const pageDefinition = {
       this._alertEnabled = false;
     }
   },
+
+  onEditorInputFocus(e) { this._editorKeyboard?.focus(e); },
+  onEditorInputBlur(e) {
+    this._editorKeyboard?.blur(e);
+    const action = e.currentTarget.dataset.editorBlur;
+    if (action === 'onBundleGroupNameBlur') return this.onBundleGroupNameBlur(e);
+    if (action === 'onSkuCostBlur') return this.onSkuCostBlur(e);
+  },
+  onEditorInputKeyboardHeightChange(e) { this._editorKeyboard?.heightChanged(e); },
+  onEditorTouchStart(e) { this._editorKeyboard?.touchStart(e); },
+  onEditorTouchMove(e) { this._editorKeyboard?.touchMove(e); },
+  onEditorFormScroll(e) { this._editorKeyboard?.scroll('form', e); },
+  onEditorBatchScroll(e) { this._editorKeyboard?.scroll('batch', e); },
+  onEditorSizeScroll(e) { this._editorKeyboard?.scroll('size', e); },
 
   // 加载历史档口和标签
   loadRecentStallsAndTags: async function() {
@@ -312,6 +370,7 @@ const pageDefinition = {
       // 填充基本信息
       const formData = {
         title: product.name || '',
+        titleLines: titleMeasureLines(product.name),
         articleNo: product.articleNo || '',
         promotions: promotionsFromSelection(res.promotions),
         productSchedule: res.schedule || null,
@@ -553,6 +612,7 @@ const pageDefinition = {
       // 填充基本信息
       const formData = {
         title: product.name || '',
+        titleLines: titleMeasureLines(product.name),
         articleNo: product.articleNo || '',
         videoUrl: product.videoUrl || '',
         videoThumbPath: res.useVideoCover ? (product.coverUrl || '') : '',
@@ -745,6 +805,7 @@ const pageDefinition = {
   },
 
   onTitleLineChange(e) {
+    if (this.data.editorSkyline) return;
     // 原生事件包含自动折行、手动换行后的实际文本高度，也适用于商品和草稿回填。
     const height = Number(e.detail.height);
     if (Number.isFinite(height) && height >= 0 && height !== this.data.titleContentHeight) {
@@ -754,7 +815,10 @@ const pageDefinition = {
 
   onInput(e) {
     const field = e.currentTarget.dataset.field;
-    this.setData({ [field]: e.detail.value });
+    const value = e.detail.value;
+    const patch = { [field]: value };
+    if (field === 'title') patch.titleLines = titleMeasureLines(value);
+    this.setData(patch);
     this._markDirty();
   },
 
@@ -818,11 +882,29 @@ const pageDefinition = {
     this.refreshGrid(list);
   },
 
+  onSkylineImageTouchStart(e) {
+    if (this._skylineImageDrag) return;
+    const touch = e.changedTouches?.[0] || e.touches?.[0];
+    this._skylineImageTouch = touch && { index: Number(e.currentTarget.dataset.index), touch };
+  },
+
   onDragStart(e) {
-    wx.vibrateShort();
+    if (this.data.dragIndex >= 0 || this.data.editorImageDragging) return;
     const index = Number(e.currentTarget.dataset.index);
     const item = this.data.mediaList[index];
-    this.setData({ dragIndex: index, tempMoveX: item.x, tempMoveY: item.y });
+    if (!item) return;
+    const patch = { dragIndex: index, tempMoveX: item.x, tempMoveY: item.y };
+    if (this.data.editorSkyline) {
+      const start = this._skylineImageTouch;
+      const touch = (start?.index === index ? start.touch : null) || e.changedTouches?.[0] || e.touches?.[0];
+      const x = touch?.clientX ?? e.detail?.x;
+      const y = touch?.clientY ?? e.detail?.y;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      this._skylineImageDrag = { identifier: touch?.identifier, x, y, itemX: item.x, itemY: item.y };
+      patch.editorImageDragging = true;
+    }
+    this.setData(patch);
+    wx.vibrateShort();
   },
 
   onDragMove(e) {
@@ -831,14 +913,35 @@ const pageDefinition = {
     this.data.tempMoveY = e.detail.y;
   },
 
-  onDragEnd() {
+  getSkylineImagePosition(touches) {
+    const drag = this._skylineImageDrag;
+    if (!drag) return null;
+    const touch = drag.identifier == null ? touches?.[0] : touches?.find(point => point.identifier === drag.identifier);
+    if (!Number.isFinite(touch?.clientX) || !Number.isFinite(touch?.clientY)) return null;
+    return {
+      tempMoveX: drag.itemX + touch.clientX - drag.x,
+      tempMoveY: drag.itemY + touch.clientY - drag.y
+    };
+  },
+
+  onSkylineImageTouchMove(e) {
+    const position = this.getSkylineImagePosition(e.touches?.length ? e.touches : e.changedTouches);
+    if (position) this.setData(position);
+  },
+
+  onDragEnd(e) {
+    this._skylineImageTouch = null;
     if (this.data.dragIndex === -1) return;
-    this._markDirty();
+    const drag = this._skylineImageDrag;
+    const position = this.getSkylineImagePosition(e?.changedTouches);
+    if (drag?.identifier != null && e?.changedTouches?.length && !position) return;
+    if (!drag) this._markDirty();
+    const { tempMoveX, tempMoveY } = position || this.data;
     let dragIdx = this.data.dragIndex;
     let list = [...this.data.mediaList];
 
-    let dropCol = Math.round(this.data.tempMoveX / ITEM_SIZE);
-    let dropRow = Math.round(this.data.tempMoveY / ITEM_SIZE);
+    let dropCol = Math.round(tempMoveX / ITEM_SIZE);
+    let dropRow = Math.round(tempMoveY / ITEM_SIZE);
 
     if (dropCol < 0) dropCol = 0;
     if (dropCol >= COLUMNS) dropCol = COLUMNS - 1;
@@ -847,14 +950,43 @@ const pageDefinition = {
     let targetIdx = Math.max(0, dropRow * COLUMNS + dropCol - (this.data.useVideoCover ? 1 : 0));
     if (targetIdx >= list.length) targetIdx = list.length - 1;
 
-    if (targetIdx !== dragIdx) {
+    const reordered = targetIdx !== dragIdx;
+    if (reordered) {
       let movingItem = list.splice(dragIdx, 1)[0];
       list.splice(targetIdx, 0, movingItem);
     }
 
-    this.setData({ dragIndex: -1 }, () => {
+    this.finishImageDrag(() => {
       this.refreshGrid(list);
+      if (drag && reordered) this._markDirty();
     });
+  },
+
+  onDragCancel() {
+    this._skylineImageTouch = null;
+    if (this.data.dragIndex >= 0) this.finishImageDrag(() => this.refreshGrid());
+  },
+
+  finishImageDrag(callback) {
+    const patch = { dragIndex: -1 };
+    if (this._skylineImageDrag) {
+      this._skylineImageDrag = null;
+      this._suppressSkylineImageTapUntil = Date.now() + 300;
+      patch.editorImageDragging = false;
+    }
+    this.setData(patch, callback);
+  },
+
+  previewSkylineGridImage(e) {
+    if (!this._skylineImageDrag && Date.now() >= (this._suppressSkylineImageTapUntil || 0)) this.previewMediaImage(e);
+  },
+
+  removeSkylineGridImage(e) {
+    if (!this._skylineImageDrag && Date.now() >= (this._suppressSkylineImageTapUntil || 0)) this.removeMedia(e);
+  },
+
+  onExtraImageDragState(e) {
+    this.setData({ editorImageDragging: e.detail.dragging });
   },
 
   // ================= 视频上传 =================
@@ -2630,10 +2762,17 @@ const pageDefinition = {
     // 初始化新子项的默认 SKU（图片色 × 均码）
     this.generateSkuMatrix();
     // 自动滚动到子项名称输入框并聚焦
-    wx.pageScrollTo({ selector: '#bundleGroupNameInput', duration: 200 });
-    setTimeout(function(self) {
-      self.setData({ bundleGroupNameFocus: true });
-    }, 250, this);
+    if (this.data.editorSkyline) {
+      this.setData({ bundleGroupNameFocus: false }, () => {
+        this._editorKeyboard?.revealField('form', 'editor-bundle-name', () => {
+          this.setData({ bundleGroupNameFocus: true });
+        });
+      });
+    } else {
+      wx.pageScrollTo({ selector: '#bundleGroupNameInput', duration: 200 });
+      clearTimeout(this._bundleGroupFocusTimer);
+      this._bundleGroupFocusTimer = setTimeout(() => this.setData({ bundleGroupNameFocus: true }), 250);
+    }
     wx.showToast({ title: '已添加子项 ' + (newIdx + 1), icon: 'none' });
   },
 
@@ -2783,6 +2922,7 @@ const pageDefinition = {
 
     var restored = {
       title: safeGet(draftData, 'title', ''),
+      titleLines: titleMeasureLines(draftData.title),
       articleNo: safeGet(draftData, 'articleNo', ''),
       promotions: safeGet(draftData, 'promotions', this.data.promotions),
       videoUrl: safeGet(draftData, 'videoUrl', ''),

@@ -7,7 +7,7 @@ const vm = require('node:vm');
 function setup(images) {
   let definition;
   const events = [];
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../components/sortableImageGrid/index.js'), 'utf8'), {
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../pages/admin/components/sortableImageGrid/index.js'), 'utf8'), {
     Component(value) { definition = value; }, wx: { vibrateShort() {} }, Date
   });
   const grid = {
@@ -79,4 +79,32 @@ test('空图片列表仍显示添加入口', () => {
   assert.equal(grid.data.areaHeight, 105);
   assert.equal(grid.data.addX, 0);
   assert.equal(grid.data.addY, 0);
+});
+
+test('Skyline 图片长按只跟随起始手指，并在放下和取消时恢复外层滚动', () => {
+  const { grid, events, event } = setup(['a', 'b', 'c', 'd']);
+  const touch = (identifier, clientX, clientY) => ({ identifier, clientX, clientY });
+  grid.setData({ skyline: true });
+
+  grid.touchStart({ ...event(3), changedTouches: [touch(1, 40, 240)] });
+  grid.start(event(3));
+  assert.equal(grid.data.dragIndex, 3);
+  grid.touchMove({ touches: [touch(2, 400, 400), touch(1, 145, 135)] });
+  assert.equal(grid.data.dragX, 105);
+  assert.equal(grid.data.dragY, 0);
+  grid.end({ changedTouches: [touch(2, 400, 400)] });
+  assert.equal(grid.data.dragIndex, 3);
+  grid.end({ changedTouches: [touch(1, 145, 135)] });
+  assert.equal(grid.data.dragIndex, -1);
+  assert.deepEqual(events.map(item => item.name), ['dragstate', 'dragstate', 'change']);
+  assert.equal(events[0].detail.dragging, true);
+  assert.equal(events[1].detail.dragging, false);
+  assert.deepEqual(Array.from(events[2].detail.images), ['a', 'd', 'b', 'c']);
+
+  grid.start({ ...event(1), detail: { x: 140, y: 130 } });
+  grid.touchMove({ changedTouches: [touch(3, 35, 235)] });
+  grid.cancel();
+  assert.equal(grid.data.dragIndex, -1);
+  assert.deepEqual(Array.from(grid.data.items, item => item.url), ['a', 'd', 'b', 'c']);
+  assert.deepEqual(events.slice(3).map(item => item.detail.dragging), [true, false]);
 });

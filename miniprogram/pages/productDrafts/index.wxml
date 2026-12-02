@@ -1,66 +1,119 @@
-<view id="draft-page" class="draft-page {{selecting ? 'with-batch-panel' : ''}}" capture-bind:touchstart="onDraftTouchStart" capture-bind:touchmove="onDraftTouchMove" bindtap="dismissDraftKeyboardOnTap">
-  <view class="draft-toolbar">
-    <view class="draft-heading"><text class="subtitle" wx:if="{{keyboardTraceEnabled}}" catchlongpress="copyDraftKeyboardTrace">已保存 {{total}}{{box ? ' 份' : ' / ' + limit}} · 长期保留</text><text class="subtitle" wx:else>已保存 {{total}}{{box ? ' 份' : ' / ' + limit}} · 长期保留</text></view>
-    <view class="search-row"><input id="draft-search-input" data-draft-input="{{!deleting && !publishing && !selectingAll}}" data-field="search" adjust-position="{{false}}" always-embed="{{true}}" hold-keyboard="{{true}}" bindfocus="onDraftInputFocus" bindblur="onDraftInputBlur" value="{{keyword}}" disabled="{{deleting || publishing || selectingAll}}" placeholder="搜索商品标题" maxlength="200" bindinput="onKeywordInput" bindconfirm="search" confirm-type="search"/><button wx:if="{{keyword}}" class="clear" catchtap="onDraftAction" data-action="clearSearch" disabled="{{deleting || publishing || selectingAll}}">×</button><button class="search-button" catchtap="onDraftAction" data-action="search" disabled="{{deleting || publishing || selectingAll}}">搜索</button></view>
-    <view class="filter-row">
-      <view class="filter-controls">
-        <picker range="{{types}}" range-key="label" value="{{typeIndex}}" bindchange="selectType" disabled="{{inputFocused || deleting || publishing || selectingAll}}"><view class="filter">{{types[typeIndex].label}} ▾</view></picker>
-        <picker wx:if="{{box}}" range="{{sortOrders}}" range-key="label" value="{{sortIndex}}" bindchange="selectSortOrder" disabled="{{inputFocused || refreshing || deleting || publishing || selectingAll}}"><view class="filter">{{sortOrders[sortIndex].label}} ▾</view></picker>
-        <picker wx:if="{{box}}" range="{{stallChoices}}" value="{{stallIndex}}" bindchange="selectImportStall" disabled="{{inputFocused || refreshing || deleting || publishing || selectingAll}}"><view class="filter">{{stallChoices[stallIndex]}} ▾</view></picker>
-        <view wx:if="{{sessionId}}" class="session-filter" catchtap="onDraftAction" data-action="clearSession">本场直播 ×</view>
-      </view>
-      <view class="filter-actions"><button class="text-button" catchtap="onDraftAction" data-action="toggleSelectMode" disabled="{{deleting || publishing || selectingAll}}">{{selecting ? '完成' : '批量管理'}}</button><button wx:if="{{!box}}" class="text-button" catchtap="onDraftAction" data-action="createProduct" disabled="{{deleting || publishing || selectingAll}}">＋ 新增商品</button></view>
-    </view>
+<view class="draft-navigation" style="padding-top: {{statusBarHeight}}px;">
+  <view class="draft-navigation-row" style="height: {{navigationRowHeight}}px;">
+    <text class="draft-navigation-title">{{navigationTitle}}</text>
+    <button class="draft-back" aria-label="返回" bindtap="onDraftNavigateBack">
+      <text class="draft-back-icon" aria-hidden="true">‹</text>
+    </button>
   </view>
-  <view wx:if="{{error}}" class="state"><text>{{error}}</text><button catchtap="onDraftAction" data-action="reload">重新加载</button></view>
-  <view wx:else class="draft-list">
-    <view wx:if="{{!items.length && !loading}}" class="state"><view>{{keyword || typeIndex || sessionId || importStall ? '没有找到符合条件的草稿' : '还没有商品草稿'}}</view><text class="subtitle">{{box ? '搬运脚本创建的草稿会出现在这里' : '在商品编辑页点击“保存草稿”，下次接着编辑'}}</text></view>
-    <view id="draft-card-{{item.id}}" class="draft-card {{item.selected ? 'selected' : ''}}" wx:for="{{items}}" wx:key="id">
-      <view class="card-content" catchtap="onDraftAction" data-action="openDraft" data-id="{{item.id}}"><view wx:if="{{selecting}}" class="checkbox">{{item.selected ? '✓' : ''}}</view><image wx:if="{{item.coverUrl}}" class="cover" src="{{item.coverUrl}}" mode="aspectFill"/><view wx:else class="cover placeholder">暂无图片</view><view class="card-info"><view class="card-title">{{item.title}}</view><view class="badges"><text>{{item.typeLabel}}</text><text wx:if="{{item.summary.bundle}}">套装</text><text wx:if="{{box && item.importPosition}}">一手第 {{item.importPosition}} 位</text></view><view wx:if="{{item.stallsText || item.importStall}}" class="subtitle">{{item.stallsText || item.importStall}}</view><view wx:if="{{item.sessionId}}" class="subtitle">直播场次 {{item.sessionId}}</view><view class="saved-time">{{item.savedText}} 保存</view></view></view>
-      <view wx:if="{{!item.capabilities || item.capabilities.edit}}" class="draft-pricing">
-        <view class="pricing-fields draft-identity-fields">
-          <view class="draft-cost-field draft-article-field">
-            <text class="pricing-label">货号</text>
-            <input id="draft-article-{{item.id}}-input" class="draft-cost-input" aria-label="货号" maxlength="100"
-              value="{{item.pricing.articleNo}}" placeholder="填写货号" cursor="{{item.pricing.cursors.article}}"
-              adjust-position="{{false}}" always-embed="{{true}}" hold-keyboard="{{true}}" disabled="{{!item.pricing.ready || deleting || publishing || selectingAll}}"
-              data-id="{{item.id}}" data-field="article" data-draft-input="{{item.pricing.ready && !deleting && !publishing && !selectingAll}}"
-              bindfocus="onDraftInputFocus" bindinput="onDraftFieldInput" bindblur="onDraftCardInputBlur" />
+</view>
+<view id="draft-page" class="draft-page" style="top: {{navigationHeight}}px;"
+  capture-bind:touchstart="onDraftTouchStart" capture-bind:touchmove="onDraftTouchMove" bindtap="dismissDraftKeyboardOnTap">
+  <scroll-view id="draft-list" class="draft-list-scroll" type="list" scroll-y enhanced="{{true}}"
+    bindscroll="onDraftListScroll" binddragstart="onDraftListDragStart" bindscrolltolower="loadMore"
+    refresher-enabled="{{true}}" refresher-triggered="{{refreshGestureActive}}"
+    refresher-background="#f6f6f6" bindrefresherrefresh="onDraftListRefresh">
+    <view id="draft-content" class="draft-content {{selecting ? 'with-batch-panel' : ''}}">
+      <view class="draft-toolbar">
+        <view class="draft-heading"><text class="subtitle" wx:if="{{keyboardTraceEnabled}}" catchlongpress="copyDraftKeyboardTrace">已保存 {{total}}{{box ? ' 份' : ' / ' + limit}} · 长期保留</text><text class="subtitle" wx:else>已保存 {{total}}{{box ? ' 份' : ' / ' + limit}} · 长期保留</text></view>
+        <view class="search-row">
+          <view id="draft-search-slot" class="draft-input-slot">
+            <input id="draft-search-input" class="draft-search-input" data-draft-input="{{!deleting && !publishing && !selectingAll}}"
+              data-field="search" adjust-position="{{false}}" always-embed="{{true}}" hold-keyboard="{{true}}"
+              bindfocus="onDraftInputFocus" bindblur="onDraftInputBlur" value="{{keyword}}" disabled="{{deleting || publishing || selectingAll}}"
+              placeholder="搜索商品标题" maxlength="200" bindinput="onKeywordInput" bindconfirm="search" confirm-type="search" />
           </view>
-          <view class="draft-cost-field">
-            <text class="pricing-label">售价</text>
-            <input id="draft-price-{{item.id}}-input" class="draft-cost-input" aria-label="售价" type="digit"
-              value="{{item.pricing.priceInput}}" placeholder="{{item.pricing.mixedPrices ? item.pricing.priceText : '填写售价'}}"
-              cursor="{{item.pricing.cursors.price}}" adjust-position="{{false}}" always-embed="{{true}}" hold-keyboard="{{true}}"
-              disabled="{{!item.pricing.ready || !item.pricing.priceEditable || deleting || publishing || selectingAll}}"
-              data-id="{{item.id}}" data-field="price" data-draft-input="{{item.pricing.ready && item.pricing.priceEditable && !deleting && !publishing && !selectingAll}}"
-              bindfocus="onDraftInputFocus" bindinput="onDraftFieldInput" bindblur="onDraftCardInputBlur" />
-          </view>
+          <button wx:if="{{keyword}}" class="clear" catchtap="onDraftAction" data-action="clearSearch" disabled="{{deleting || publishing || selectingAll}}">×</button>
+          <button class="search-button" catchtap="onDraftAction" data-action="search" disabled="{{deleting || publishing || selectingAll}}">搜索</button>
         </view>
-        <view class="pricing-fields">
-          <view class="draft-cost-field">
-            <text class="pricing-label">统一成本</text>
-            <input id="draft-cost-{{item.id}}-input" class="draft-cost-input" aria-label="统一成本" type="digit"
-              value="{{item.pricing.costInput}}" placeholder="{{item.pricing.mixedCosts ? '多种成本' : '填写成本'}}"
-              cursor="{{item.pricing.cursors.cost}}" adjust-position="{{false}}" always-embed="{{true}}" hold-keyboard="{{true}}" disabled="{{!item.pricing.ready || deleting || publishing || selectingAll}}"
-              data-id="{{item.id}}" data-field="cost" data-draft-input="{{item.pricing.ready && !deleting && !publishing && !selectingAll}}"
-              bindfocus="onDraftInputFocus" bindinput="onDraftCostInput" bindblur="onDraftCardInputBlur" />
+        <view class="filter-row">
+          <view class="filter-controls">
+            <picker range="{{types}}" range-key="label" value="{{typeIndex}}" bindchange="selectType" disabled="{{inputFocused || deleting || publishing || selectingAll}}"><view class="filter">{{types[typeIndex].label}} ▾</view></picker>
+            <picker wx:if="{{box}}" range="{{sortOrders}}" range-key="label" value="{{sortIndex}}" bindchange="selectSortOrder" disabled="{{inputFocused || refreshing || deleting || publishing || selectingAll}}"><view class="filter">{{sortOrders[sortIndex].label}} ▾</view></picker>
+            <picker wx:if="{{box}}" range="{{stallChoices}}" value="{{stallIndex}}" bindchange="selectImportStall" disabled="{{inputFocused || refreshing || deleting || publishing || selectingAll}}"><view class="filter">{{stallChoices[stallIndex]}} ▾</view></picker>
+            <view wx:if="{{sessionId}}" class="session-filter" catchtap="onDraftAction" data-action="clearSession">本场直播 ×</view>
           </view>
-          <picker class="draft-rule-picker" range="{{item.pricing.rules}}" range-key="name" value="{{item.pricing.ruleIndex}}" disabled="{{inputFocused || !item.pricing.ready || !item.pricing.rules.length || deleting || publishing || selectingAll}}" data-id="{{item.id}}" bindchange="onDraftRuleChange"><view class="draft-rule-field"><text class="pricing-label">计价规则</text><text class="draft-rule-name">{{item.pricing.ruleName || '选择规则'}}</text><text class="draft-rule-arrow">›</text></view></picker>
-        </view>
-        <view class="draft-pricing-status">
-          <text wx:if="{{item.pricing.loading}}">正在加载商品信息…</text><text wx:elif="{{item.pricing.saving}}">正在保存…</text><text wx:elif="{{item.pricing.error}}" class="pricing-save-error">{{item.pricing.error}}</text><text wx:elif="{{item.pricing.dirty}}">修改待保存</text><text wx:elif="{{item.pricing.saved}}" class="pricing-saved">已自动保存{{item.pricing.priceText ? '，售价 ¥' + item.pricing.priceText : ''}}</text><text wx:else>{{item.pricing.priceEditable ? '填写售价或统一成本会应用到全部 SKU' : '填写成本并选择规则后自动计算售价'}}</text>
-          <button wx:if="{{item.pricing.error && !item.pricing.saving}}" class="pricing-retry" data-id="{{item.id}}" catchtap="onDraftAction" data-action="{{item.pricing.ready ? 'retrySavePricing' : 'retryPricing'}}" disabled="{{deleting || publishing || selectingAll}}">重试</button>
+          <view class="filter-actions"><button class="text-button" catchtap="onDraftAction" data-action="toggleSelectMode" disabled="{{deleting || publishing || selectingAll}}">{{selecting ? '完成' : '批量管理'}}</button><button wx:if="{{!box}}" class="text-button" catchtap="onDraftAction" data-action="createProduct" disabled="{{deleting || publishing || selectingAll}}">＋ 新增商品</button></view>
         </view>
       </view>
-      <view wx:if="{{item.warningText}}" class="warning">{{item.warningText}}</view>
-      <view wx:if="{{!selecting}}" class="card-actions"><button class="text-button danger" catchtap="onDraftAction" data-action="deleteOne" data-id="{{item.id}}" disabled="{{deleting || publishing}}">删除</button><button wx:if="{{!box && (!item.capabilities || item.capabilities.edit)}}" class="publish-one" catchtap="onDraftAction" data-action="publishOne" data-id="{{item.id}}" disabled="{{deleting || publishing}}">发布</button><button class="continue" catchtap="onDraftAction" data-action="openDraft" data-id="{{item.id}}" disabled="{{deleting || publishing}}">{{item.capabilities.edit ? '继续编辑' : '查看草稿'}}</button></view>
+      <view wx:if="{{error}}" class="state"><text>{{error}}</text><button catchtap="onDraftAction" data-action="reload">重新加载</button></view>
+      <view wx:else class="draft-list">
+        <view wx:if="{{!items.length && !loading}}" class="state"><view>{{keyword || typeIndex || sessionId || importStall ? '没有找到符合条件的草稿' : '还没有商品草稿'}}</view><text class="subtitle">{{box ? '搬运脚本创建的草稿会出现在这里' : '在商品编辑页点击“保存草稿”，下次接着编辑'}}</text></view>
+        <view id="draft-card-{{item.id}}" class="draft-card {{item.selected ? 'selected' : ''}}" wx:for="{{items}}" wx:key="id">
+          <view class="card-content" catchtap="onDraftAction" data-action="openDraft" data-id="{{item.id}}">
+            <view wx:if="{{selecting}}" class="checkbox">{{item.selected ? '✓' : ''}}</view>
+            <image wx:if="{{item.coverUrl}}" class="cover" src="{{item.coverUrl}}" mode="aspectFill" />
+            <view wx:else class="cover placeholder">暂无图片</view>
+            <view class="card-info">
+              <text wx:if="{{isSkyline}}" class="card-title" overflow="ellipsis" max-lines="{{2}}">{{item.title}}</text>
+              <view wx:else class="card-title card-title-webview">{{item.title}}</view>
+              <view class="badges">
+                <text>{{item.typeLabel}}</text><text wx:if="{{item.summary.bundle}}">套装</text><text wx:if="{{box && item.importPosition}}">一手第 {{item.importPosition}} 位</text>
+              </view>
+              <view wx:if="{{item.stallsText || item.importStall}}" class="subtitle">{{item.stallsText || item.importStall}}</view>
+              <view wx:if="{{item.sessionId}}" class="subtitle">直播场次 {{item.sessionId}}</view>
+              <view class="saved-time">{{item.savedText}} 保存</view>
+            </view>
+          </view>
+          <view wx:if="{{!item.capabilities || item.capabilities.edit}}" class="draft-pricing">
+            <view class="pricing-fields draft-identity-fields">
+              <view class="draft-cost-field draft-article-field">
+                <text class="pricing-label">货号</text>
+                <view id="draft-article-{{item.id}}-slot" class="draft-input-slot">
+                  <input id="draft-article-{{item.id}}-input" class="draft-cost-input" aria-label="货号" maxlength="100"
+                    value="{{item.pricing.articleNo}}" placeholder="填写货号" cursor="{{item.pricing.cursors.article}}"
+                    adjust-position="{{false}}" always-embed="{{true}}" hold-keyboard="{{true}}" disabled="{{!item.pricing.ready || deleting || publishing || selectingAll}}"
+                    data-id="{{item.id}}" data-field="article" data-draft-input="{{item.pricing.ready && !deleting && !publishing && !selectingAll}}"
+                    bindfocus="onDraftInputFocus" bindinput="onDraftFieldInput" bindblur="onDraftCardInputBlur" />
+                </view>
+              </view>
+              <view class="draft-cost-field">
+                <text class="pricing-label">售价</text>
+                <view id="draft-price-{{item.id}}-slot" class="draft-input-slot">
+                  <input id="draft-price-{{item.id}}-input" class="draft-cost-input" aria-label="售价" type="digit"
+                    value="{{item.pricing.priceInput}}" placeholder="{{item.pricing.mixedPrices ? item.pricing.priceText : '填写售价'}}"
+                    cursor="{{item.pricing.cursors.price}}" adjust-position="{{false}}" always-embed="{{true}}" hold-keyboard="{{true}}"
+                    disabled="{{!item.pricing.ready || !item.pricing.priceEditable || deleting || publishing || selectingAll}}"
+                    data-id="{{item.id}}" data-field="price" data-draft-input="{{item.pricing.ready && item.pricing.priceEditable && !deleting && !publishing && !selectingAll}}"
+                    bindfocus="onDraftInputFocus" bindinput="onDraftFieldInput" bindblur="onDraftCardInputBlur" />
+                </view>
+              </view>
+            </view>
+            <view class="pricing-fields">
+              <view class="draft-cost-field">
+                <text class="pricing-label">统一成本</text>
+                <view id="draft-cost-{{item.id}}-slot" class="draft-input-slot">
+                  <input id="draft-cost-{{item.id}}-input" class="draft-cost-input" aria-label="统一成本" type="digit"
+                    value="{{item.pricing.costInput}}" placeholder="{{item.pricing.mixedCosts ? '多种成本' : '填写成本'}}"
+                    cursor="{{item.pricing.cursors.cost}}" adjust-position="{{false}}" always-embed="{{true}}" hold-keyboard="{{true}}" disabled="{{!item.pricing.ready || deleting || publishing || selectingAll}}"
+                    data-id="{{item.id}}" data-field="cost" data-draft-input="{{item.pricing.ready && !deleting && !publishing && !selectingAll}}"
+                    bindfocus="onDraftInputFocus" bindinput="onDraftCostInput" bindblur="onDraftCardInputBlur" />
+                </view>
+              </view>
+              <picker class="draft-rule-picker" range="{{item.pricing.rules}}" range-key="name" value="{{item.pricing.ruleIndex}}" disabled="{{inputFocused || !item.pricing.ready || !item.pricing.rules.length || deleting || publishing || selectingAll}}" data-id="{{item.id}}" bindchange="onDraftRuleChange"><view class="draft-rule-field"><text class="pricing-label">计价规则</text><text class="draft-rule-name" overflow="ellipsis" max-lines="{{1}}">{{item.pricing.ruleName || '选择规则'}}</text><text class="draft-rule-arrow">›</text></view></picker>
+            </view>
+            <view class="draft-pricing-status">
+              <text wx:if="{{item.pricing.loading}}">正在加载商品信息…</text><text wx:elif="{{item.pricing.saving}}">正在保存…</text><text wx:elif="{{item.pricing.error}}" class="pricing-save-error">{{item.pricing.error}}</text><text wx:elif="{{item.pricing.dirty}}">修改待保存</text><text wx:elif="{{item.pricing.saved}}" class="pricing-saved">已自动保存{{item.pricing.priceText ? '，售价 ¥' + item.pricing.priceText : ''}}</text><text wx:else>{{item.pricing.priceEditable ? '填写售价或统一成本会应用到全部 SKU' : '填写成本并选择规则后自动计算售价'}}</text>
+              <button wx:if="{{item.pricing.error && !item.pricing.saving}}" class="pricing-retry" data-id="{{item.id}}" catchtap="onDraftAction" data-action="{{item.pricing.ready ? 'retrySavePricing' : 'retryPricing'}}" disabled="{{deleting || publishing || selectingAll}}">重试</button>
+            </view>
+          </view>
+          <view wx:if="{{item.warningText}}" class="warning">{{item.warningText}}</view>
+          <view wx:if="{{!selecting}}" class="card-actions">
+            <button class="text-button danger {{deleting || publishing ? 'draft-button-disabled' : ''}}" catchtap="onDraftAction" data-action="deleteOne" data-id="{{item.id}}" disabled="{{deleting || publishing}}">删除</button>
+            <button wx:if="{{!box && (!item.capabilities || item.capabilities.edit)}}" class="publish-one {{deleting || publishing ? 'draft-button-disabled' : ''}}" catchtap="onDraftAction" data-action="publishOne" data-id="{{item.id}}" disabled="{{deleting || publishing}}">发布</button>
+            <button class="continue {{deleting || publishing ? 'draft-button-disabled' : ''}}" catchtap="onDraftAction" data-action="openDraft" data-id="{{item.id}}" disabled="{{deleting || publishing}}">{{item.capabilities.edit ? '继续编辑' : '查看草稿'}}</button>
+          </view>
+        </view>
+        <view wx:if="{{loading}}" class="list-state">正在加载…</view><view wx:elif="{{moreError}}" class="list-state" catchtap="onDraftAction" data-action="loadMore">{{moreError}} · 点击重试</view><view wx:elif="{{items.length && !hasMore}}" class="list-state">已显示全部草稿</view>
+      </view>
+      <view wx:if="{{keyboardSpace}}" style="height: {{keyboardSpace}}px;" aria-hidden="true"></view>
     </view>
-    <view wx:if="{{loading}}" class="list-state">正在加载…</view><view wx:elif="{{moreError}}" class="list-state" catchtap="onDraftAction" data-action="loadMore">{{moreError}} · 点击重试</view><view wx:elif="{{items.length && !hasMore}}" class="list-state">已显示全部草稿</view>
-  </view>
+  </scroll-view>
   <view wx:if="{{selecting}}" class="batch-panel {{inputFocused ? 'batch-panel-hidden' : ''}}">
     <view class="batch-status">{{publishing ? publishProgress : '已选 ' + selectedCount + ' 份'}}</view>
-    <view class="batch-actions"><button class="select-all" catchtap="onDraftAction" data-action="toggleSelectAll" disabled="{{deleting || publishing || selectingAll || loading || !items.length}}" loading="{{selectingAll}}">{{allSelected ? '取消全选' : '全选'}}</button><button class="publish-selected" catchtap="onDraftAction" data-action="publishSelected" disabled="{{!selectedCount || deleting || publishing || selectingAll || loading}}" loading="{{publishing}}">发布</button><button class="delete-selected" catchtap="onDraftAction" data-action="deleteSelected" disabled="{{!selectedCount || deleting || publishing || selectingAll}}" loading="{{deleting}}">删除所选</button></view>
+    <view class="batch-actions">
+      <button class="select-all {{deleting || publishing || selectingAll || loading || !items.length ? 'draft-button-disabled' : ''}}" catchtap="onDraftAction" data-action="toggleSelectAll" disabled="{{deleting || publishing || selectingAll || loading || !items.length}}" loading="{{selectingAll}}">{{allSelected ? '取消全选' : '全选'}}</button>
+      <button class="publish-selected {{!selectedCount || deleting || publishing || selectingAll || loading ? 'draft-button-disabled' : ''}}" catchtap="onDraftAction" data-action="publishSelected" disabled="{{!selectedCount || deleting || publishing || selectingAll || loading}}" loading="{{publishing}}">发布</button>
+      <button class="delete-selected {{!selectedCount || deleting || publishing || selectingAll ? 'draft-button-disabled' : ''}}" catchtap="onDraftAction" data-action="deleteSelected" disabled="{{!selectedCount || deleting || publishing || selectingAll}}" loading="{{deleting}}">删除所选</button>
+    </view>
   </view>
-  <view wx:if="{{keyboardSpace}}" style="height: {{keyboardSpace}}px;" aria-hidden="true"></view>
 </view>
