@@ -418,7 +418,7 @@ Page({
       wx.redirectTo({ url: '/pages/orderDetail/orderDetail?id=' + orderId });
     } catch (error) {
       if (order && order.specialOfferPaymentDeadline && error.errMsg === 'requestPayment:fail cancel') {
-        await paymentTimeout.showCancelledPayment(wx, api, order,
+        await paymentTimeout.showCancelledPayment(this, wx, api, order,
           () => wx.redirectTo({ url: '/pages/orderDetail/orderDetail?id=' + orderId }));
         return;
       }
@@ -544,7 +544,7 @@ Page({
           },
           fail: async (err) => {
             if (err.errMsg === 'requestPayment:fail cancel') {
-              await paymentTimeout.showCancelledPayment(wx, api, orderRes, orderRes.specialOfferPaymentDeadline
+              await paymentTimeout.showCancelledPayment(this, wx, api, orderRes, orderRes.specialOfferPaymentDeadline
                 ? () => wx.redirectTo({ url: '/pages/orderDetail/orderDetail?id=' + orderId }) : undefined);
             } else {
               wx.showModal({

@@ -35,15 +35,29 @@ async function specialOfferCancellationNotice(api, order) {
   return '对于特价商品，如果未支付取消订单，会记录跑单行为';
 }
 
-async function showCancelledPayment(wx, api, order, onClose) {
+async function showCancelledPayment(page, wx, api, order, onClose) {
   const notice = await specialOfferCancellationNotice(api, order);
-  const content = cancelPaymentMessage(order) + (notice ? '\n\n' + notice : '');
-  wx.showModal({ title: '支付已取消', content, showCancel: false, success: onClose });
+  showCancellationDialog(page, wx, {
+    title: '支付已取消', content: cancelPaymentMessage(order), showCancel: false, success: onClose
+  }, notice);
 }
 
-async function cancelOrderMessage(api, order) {
+async function confirmCancelOrder(page, wx, api, order, onResult) {
   const notice = await specialOfferCancellationNotice(api, order);
-  return '确定要取消该订单吗？取消后库存将释放' + (notice ? '\n\n' + notice : '');
+  showCancellationDialog(page, wx, {
+    title: '取消订单', content: '确定要取消该订单吗？取消后库存将释放',
+    showCancel: true, confirmColor: '#111111', success: onResult
+  }, notice);
 }
 
-module.exports = { hasReadyStock, paymentTimeoutMinutes, paymentDeadline, cancelPaymentMessage, showCancelledPayment, cancelOrderMessage };
+function showCancellationDialog(page, wx, options, notice) {
+  if (!notice) {
+    wx.showModal(options);
+    return;
+  }
+  // 微信原生弹窗可能合并换行，跑单提醒使用独立的段落节点。
+  const dialog = page.selectComponent('#order-cancellation-dialog');
+  if (dialog) dialog.open(options, notice);
+}
+
+module.exports = { hasReadyStock, paymentTimeoutMinutes, paymentDeadline, cancelPaymentMessage, showCancelledPayment, confirmCancelOrder };

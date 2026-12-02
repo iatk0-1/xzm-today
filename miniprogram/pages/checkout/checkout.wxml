@@ -131,5 +131,8 @@
     <view class="purchase-notice-dismiss" bindtap="closePurchaseNotice">关闭</view>
   </view>
 </view>
+<view hidden="{{!pageAccessReady}}" aria-hidden="{{!pageAccessReady}}">
+  <order-cancellation-dialog id="order-cancellation-dialog" />
+</view>
 </block>
 <include src="../../templates/pageAccessMask.wxml" />

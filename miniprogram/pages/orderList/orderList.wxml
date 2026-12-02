@@ -129,3 +129,4 @@
   </scroll-view>
 
 </view>
+<order-cancellation-dialog id="order-cancellation-dialog" />

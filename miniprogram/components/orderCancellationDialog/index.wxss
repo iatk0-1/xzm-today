@@ -1,0 +1,56 @@
+.order-dialog-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, .5);
+}
+
+.order-dialog {
+  box-sizing: border-box;
+  width: calc(100% - 80rpx);
+  max-width: 600rpx;
+  border-radius: 24rpx;
+  background: #fff;
+  text-align: center;
+  overflow: hidden;
+}
+
+.order-dialog-title {
+  padding: 36rpx 36rpx 0;
+  color: #111;
+  font-size: 34rpx;
+  font-weight: 600;
+}
+
+.order-dialog-content {
+  padding: 24rpx 40rpx 36rpx;
+  color: #666;
+  font-size: 30rpx;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.order-dialog-notice { margin-top: 24rpx; }
+
+.order-dialog-actions {
+  display: flex;
+  border-top: 1rpx solid #eee;
+}
+
+.order-dialog-actions button {
+  flex: 1;
+  margin: 0;
+  border-radius: 0;
+  background: #fff;
+  color: #111;
+  font-size: 32rpx;
+  font-weight: 600;
+  line-height: 100rpx;
+}
+
+.order-dialog-actions button::after { border: 0; }
+.order-dialog-confirm.with-cancel { border-left: 1rpx solid #eee; }
+.order-dialog-confirm:not(.with-cancel) { color: #576b95; }

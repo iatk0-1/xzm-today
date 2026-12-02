@@ -2,5 +2,7 @@
   "navigationBarTitleText": "我的订单",
   "navigationBarBackgroundColor": "#ffffff",
   "navigationBarTextStyle": "black",
-  "usingComponents": {}
+  "usingComponents": {
+    "order-cancellation-dialog": "../../components/orderCancellationDialog/index"
+  }
 }

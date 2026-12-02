@@ -1,0 +1,13 @@
+<view wx:if="{{dialog}}" class="order-dialog-mask" catchtouchmove="blockTouch">
+  <view class="order-dialog" role="dialog" aria-label="{{dialog.title}}">
+    <view class="order-dialog-title">{{dialog.title}}</view>
+    <view class="order-dialog-content">
+      <view>{{dialog.content}}</view>
+      <view class="order-dialog-notice">{{dialog.notice}}</view>
+    </view>
+    <view class="order-dialog-actions">
+      <button wx:if="{{dialog.showCancel}}" class="order-dialog-cancel" bindtap="cancel">取消</button>
+      <button class="order-dialog-confirm {{dialog.showCancel ? 'with-cancel' : ''}}" bindtap="confirm">确定</button>
+    </view>
+  </view>
+</view>

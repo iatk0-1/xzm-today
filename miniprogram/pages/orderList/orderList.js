@@ -271,7 +271,7 @@ Page(pageSync.wrap({
           fail: (err) => {
             if (err.errMsg === 'requestPayment:fail cancel') {
               if (order && order.specialOfferPaymentDeadline) {
-                paymentTimeout.showCancelledPayment(wx, api, order, () => this.refreshOrder(orderId));
+                paymentTimeout.showCancelledPayment(this, wx, api, order, () => this.refreshOrder(orderId));
               }
             } else {
               wx.showModal({ title: '支付失败', content: getErrorMessage(err, '支付未完成，请在订单列表核对支付状态后继续支付'), showCancel: false });
@@ -285,27 +285,21 @@ Page(pageSync.wrap({
   },
 
   // 取消订单
-  cancelOrder: async function(e) {
+  cancelOrder: function(e) {
     const orderId = e.currentTarget.dataset.id;
     const order = this.data.orders.find(item => String(item.id) === String(orderId));
 
-    wx.showModal({
-      title: '取消订单',
-      content: await paymentTimeout.cancelOrderMessage(api, order),
-      confirmColor: '#111111',
-      success: async (res) => {
-        if (res.confirm) {
-          wx.showLoading({ title: '处理中...' });
-          try {
-            await api.post(`/orders/${orderId}/cancel`);
-            wx.hideLoading();
-            wx.showToast({ title: '订单已取消', icon: 'success' });
-            this.refreshOrder(orderId);
-          } catch (err) {
-            wx.hideLoading();
-            wx.showToast({ title: getErrorMessage(err, '操作失败'), icon: 'none' });
-          }
-        }
+    return paymentTimeout.confirmCancelOrder(this, wx, api, order, async ({ confirm }) => {
+      if (!confirm) return;
+      wx.showLoading({ title: '处理中...' });
+      try {
+        await api.post(`/orders/${orderId}/cancel`);
+        wx.hideLoading();
+        wx.showToast({ title: '订单已取消', icon: 'success' });
+        this.refreshOrder(orderId);
+      } catch (err) {
+        wx.hideLoading();
+        wx.showToast({ title: getErrorMessage(err, '操作失败'), icon: 'none' });
       }
     });
   }
