@@ -306,35 +306,565 @@ test('商品已经保存成功后再点提交复用成功结果，不重复创�
   assert.equal(env.requests.filter(row => row[1] === '/product-submissions/v2').length, 1);
 });
 
-function draftBox({ list, summary, remove, publish, pricingLoad, pricingSave, options = {} } = {}) {
+function draftBox({ list, summary, remove, publish, loadDraft, pricingLoad, pricingSave, options = {}, keyboard = {},
+  createDraftKeyboardTrace = () => null } = {}) {
   let definition;
-  const modals = [], routes = [];
+  const modals = [], routes = [], keyboardDismissals = [];
+  let stoppedRefreshes = 0;
+  let keyboardHeightListener;
   const draft = require('../../utils/draft');
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../pages/productDrafts/index.js'), 'utf8'), {
-    Page: value => { definition = value; }, console,
-    wx: { showModal: value => modals.push(value), showToast() {}, setNavigationBarTitle() {}, navigateTo: value => routes.push(value) },
+    Page: value => { definition = value; }, console, Date, setTimeout, clearTimeout,
+    wx: { showModal: value => modals.push(value), showToast() {}, setNavigationBarTitle() {}, navigateTo: value => routes.push(value),
+      hideKeyboard: options => { keyboardDismissals.push(options); options.success?.(); },
+      stopPullDownRefresh() { stoppedRefreshes++; },
+      onKeyboardHeightChange(listener) { keyboardHeightListener = listener; },
+      offKeyboardHeightChange(listener) {
+        assert.equal(listener, keyboardHeightListener);
+        keyboardHeightListener = undefined;
+      },
+      getWindowInfo: () => ({ windowHeight: 700 }),
+      pageScrollTo() { assert.fail('键盘未遮挡时不应滚动页面'); },
+      createSelectorQuery() { assert.fail('没有键盘高度事件时不应查询布局'); }, ...keyboard },
     require(name) {
+      if (name === './draftKeyboardTrace') return { createDraftKeyboardTrace };
       if (name.endsWith('/auth')) return { ensureAuthenticated: async () => {}, canAccessMenu: () => true, isAdmin: () => true, isStallManager: () => false };
       if (name.endsWith('/error')) return require('../../utils/error');
       if (name.endsWith('/productDraftPublisher')) return { publishDraft: publish || (async () => ({ product: { id: 'new-product' } })) };
       if (name.endsWith('/productDraftPricing')) return { quickDraftFields: require('../../pages/productDrafts/productDraftPricing').quickDraftFields, createDraftPricingEditor: () => ({
         resetRules() {},
-        load: pricingLoad || (async row => ({ record: { ...row, draftData: {} }, rules: [{ id: '30', name: '测试规则' }],
-          costInput: '', mixedCosts: false, articleNo: '', priceInput: '', priceEditable: true,
+        load: pricingLoad || (async (row, detail) => ({ record: detail || { ...row, draftData: {} }, rules: [{ id: '30', name: '测试规则' }],
+          costInput: detail?.draftData.costPrice || '', mixedCosts: false, articleNo: detail?.draftData.articleNo || '', priceInput: '', priceEditable: true,
           ruleId: '30', ruleName: '测试规则', revision: 0 })),
         save: pricingSave || (async (model, changes) => {
           model.record = { ...model.record, version: Number(model.record.version) + 1,
             draftData: { ...model.record.draftData, costPrice: changes.costInput } };
           return model.record;
         }) }) };
-      return { ...draft, list: list || (async () => ({ content: [], hasNext: false })),
+      return { ...draft, loadDraft: loadDraft || draft.loadDraft, list: list || (async () => ({ content: [], hasNext: false })),
         summary: summary || (async () => ({ total: '2', limit: 100 })), batchDelete: remove || (async () => {}) };
     }
   });
-  const page = { ...definition, data: structuredClone(definition.data), setData(patch) { Object.assign(this.data, patch); } };
+  const page = { ...definition, data: structuredClone(definition.data), setData(patch, callback) {
+    for (const [key, value] of Object.entries(patch)) {
+      const parts = key.match(/[^.[\]]+/g);
+      const parent = parts.slice(0, -1).reduce((node, part) => node[part], this.data);
+      parent[parts.at(-1)] = value;
+    }
+    if (callback) callback();
+  } };
   page.onLoad(options);page.data.authorized = true;
-  return { page, modals, routes };
+  return { page, modals, routes, keyboardDismissals, get stoppedRefreshes() { return stoppedRefreshes; },
+    get listeningForKeyboardHeight() { return !!keyboardHeightListener; },
+    changeKeyboardHeight(height) {
+      assert.ok(keyboardHeightListener);
+      keyboardHeightListener({ height });
+    } };
 }
+
+test('卡片使用原位输入框，只有页面滚动一层', () => {
+  const template = fs.readFileSync(path.resolve(__dirname, '../../pages/productDrafts/index.wxml'), 'utf8');
+  const config = require('../../pages/productDrafts/index.json');
+  assert.equal(config.enablePullDownRefresh, true);
+  assert.notEqual(config.disableScroll, true);
+  assert.doesNotMatch(template, /<scroll-view\b|draft-editor|bindkeyboardheightchange/);
+  assert.match(template, /id="draft-page"/);
+  assert.match(template, /capture-bind:touchmove="onDraftTouchMove"/);
+  const inputs = template.match(/<input\b[^>]+>/g);
+  assert.equal(inputs.length, 4);
+  assert.deepEqual(inputs.map(input => /data-field="([^"]+)"/.exec(input)[1]), ['search', 'article', 'price', 'cost']);
+  for (const input of inputs) {
+    assert.match(input, /adjust-position="\{\{false\}\}"/);
+    assert.match(input, /always-embed="\{\{true\}\}"/);
+    assert.match(input, /hold-keyboard="\{\{true\}\}"/);
+    assert.match(input, /bindfocus="onDraftInputFocus"/);
+  }
+  const [, article, price, cost] = inputs;
+  assert.match(inputs[0], /id="draft-search-input"/);
+  assert.match(article, /id="draft-article-\{\{item.id\}\}-input"/);
+  assert.match(price, /id="draft-price-\{\{item.id\}\}-input"/);
+  assert.match(cost, /id="draft-cost-\{\{item.id\}\}-input"/);
+  assert.doesNotMatch(article, /type="digit"/);
+  assert.match(price, /type="digit"/);
+  assert.match(cost, /type="digit"/);
+  for (const input of [article, price, cost]) {
+    assert.match(input, /bindblur="onDraftCardInputBlur"/);
+  }
+});
+
+function draftInputEvent(field, id, value, height) {
+  const target = { dataset: { id, field, draftInput: true } };
+  return { target, currentTarget: target, detail: { value, height } };
+}
+
+function draftKeyboardViewport(options = {}) {
+  const viewport = { windowHeight: 700, scrollTop: 200, pageBottom: 1200, inputs: {}, scrolls: [], measurements: [] };
+  const env = draftBox({ ...options, keyboard: {
+    getWindowInfo: () => ({ windowHeight: viewport.windowHeight }),
+    pageScrollTo({ scrollTop, duration }) {
+      viewport.scrolls.push({ scrollTop, duration });
+      movePage(scrollTop);
+    },
+    createSelectorQuery() {
+      const selectors = [];
+      const query = {
+        select(selector) { return { boundingClientRect() { selectors.push(selector); return query; } }; },
+        selectViewport() { return { scrollOffset() { selectors.push('viewport'); return query; } }; },
+        exec(callback) {
+          const result = selectors.map(selector => {
+            if (selector === 'viewport') return { scrollTop: viewport.scrollTop };
+            if (selector === '#draft-page') return { bottom: viewport.pageBottom + env.page.data.keyboardSpace - viewport.scrollTop };
+            const input = viewport.inputs[selector];
+            viewport.measurements.push(selector);
+            return input ? { top: (input.top ?? input.bottom - 30) - viewport.scrollTop, bottom: input.bottom - viewport.scrollTop } : null;
+          });
+          if (viewport.deferMeasurement) viewport.completeMeasurement = () => callback(result);
+          else callback(result);
+        }
+      };
+      return query;
+    }
+  } });
+  function movePage(scrollTop) {
+    viewport.scrollTop = scrollTop;
+    env.page.onPageScroll({ scrollTop });
+  }
+  movePage(viewport.scrollTop);
+  return Object.assign(env, { viewport, movePage });
+}
+
+test('公共草稿箱日志保留原始输入，并区分实际滚动与程序滚动请求', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const template = fs.readFileSync(path.resolve(__dirname, '../../pages/productDrafts/index.wxml'), 'utf8');
+  assert.match(template, /wx:if="\{\{keyboardTraceEnabled\}\}"[^>]*catchlongpress="copyDraftKeyboardTrace"/);
+  const entries = [];
+  let copied = 0;
+  let stopped = 0;
+  const createDraftKeyboardTrace = () => ({
+    write(event, details) { entries.push({ event, details }); return entries.length; },
+    track() {},
+    stop() { stopped++; },
+    copy() { copied++; return true; }
+  });
+  const { page, viewport, movePage, changeKeyboardHeight } = draftKeyboardViewport({ options: { box: 'public' },
+    createDraftKeyboardTrace,
+    list: async () => ({ content: [
+      { id: '1', version: 1, title: '测试商品一' }, { id: '3', version: 1, title: '测试商品二' }
+    ], hasNext: false }) });
+  await page.reload();
+  await Promise.all(page.data.items.map(row => page.ensurePricing(row)));
+  assert.equal(page.data.keyboardTraceEnabled, true);
+  viewport.inputs['#draft-cost-3-input'] = { bottom: 635 };
+
+  page.onDraftInputFocus(draftInputEvent('cost', '3', '12', 280));
+  const input = draftInputEvent('cost', '3', '12.50');
+  page.onDraftCostInput(input);
+  changeKeyboardHeight(280);
+  movePage(180);
+  t.mock.timers.tick(80);
+  await page.onDraftCardInputBlur(input);
+
+  for (const [event, value] of [['输入框聚焦', '12'], ['输入内容变化', '12.50'], ['输入框失焦', '12.50']]) {
+    const details = entries.find(entry => entry.event === event)?.details;
+    assert.ok(details, event);
+    assert.deepEqual([details.draftId, details.productTitle, details.cardNumber, details.field, details.fieldLabel, details.value],
+      ['3', '测试商品二', 2, 'cost', '统一成本', value]);
+  }
+  const recordedMove = entries.find(entry => entry.event === '页面实际滚动' && entry.details.toScrollTop === 180)?.details;
+  assert.ok(recordedMove);
+  assert.deepEqual([recordedMove.fromScrollTop, recordedMove.toScrollTop, recordedMove.delta], [200, 180, -20]);
+  const requestIndex = entries.findIndex(entry => entry.event === '程序请求滚动');
+  assert.ok(requestIndex >= 0);
+  const request = entries[requestIndex].details;
+  assert.deepEqual([request.fromScrollTop, request.toScrollTop, request.delta, request.duration], [180, 215, 35, 0]);
+  const result = entries.find(entry => entry.event === '页面实际滚动' && entry.details.toScrollTop === 215)?.details;
+  assert.ok(result);
+  assert.equal(result.latestCommandSeq, requestIndex + 1);
+
+  const personal = draftBox({ createDraftKeyboardTrace() { assert.fail('个人草稿箱不生成日志'); } });
+  assert.equal(personal.page.data.keyboardTraceEnabled, false);
+  await personal.page.copyDraftKeyboardTrace();
+  assert.equal(copied, 0);
+  await page.copyDraftKeyboardTrace();
+  assert.equal(copied, 1);
+  personal.page.onUnload();
+  page.onUnload();
+  assert.equal(stopped, 1);
+});
+
+test('诊断模块只在开发与体验版打印日志，高频坐标成批输出且保留完整记录', async t => {
+  const { createDraftKeyboardTrace } = require('../../pages/productDrafts/draftKeyboardTrace');
+  const account = envVersion => ({ miniProgram: { envVersion } });
+  const prefix = '[公共草稿箱键盘]';
+  const printed = [];
+  const emit = (...args) => printed.push(args);
+  assert.equal(createDraftKeyboardTrace({}, { getAccountInfoSync: () => account('release') }, emit), undefined);
+  assert.deepEqual(printed, []);
+  const consoleOutput = t.mock.method(console, 'log', () => {});
+  const trial = createDraftKeyboardTrace({}, { getAccountInfoSync: () => account('trial') });
+  trial.write('体验版测试');
+  assert.deepEqual(consoleOutput.mock.calls.map(({ arguments: [tag, row] }) => [tag, JSON.parse(row).event]), [[prefix, '体验版测试']]);
+  trial.stop();
+  consoleOutput.mock.restore();
+
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  let scrollTop = 200;
+  let clipboard;
+  const trace = createDraftKeyboardTrace({}, {
+    getAccountInfoSync: () => account('develop'),
+    setClipboardData({ data, success }) { clipboard = data; success(); },
+    createSelectorQuery() {
+      const results = [];
+      const bounds = { '#draft-price-3-input': [480, 510], '#draft-card-3': [360, 580], '#draft-page': [0, 950] };
+      return {
+        select(selector) {
+          return { boundingClientRect() {
+            const [top, bottom] = bounds[selector];
+            results.push({ top: top - scrollTop, bottom: bottom - scrollTop });
+          } };
+        },
+        selectViewport() { return { scrollOffset() { results.push({ scrollTop }); } }; },
+        exec(callback) { callback(results); }
+      };
+    }
+  }, emit);
+  t.after(() => trace.stop());
+  assert.equal(trace.write('输入框聚焦', { value: '012.50' }), 1);
+  assert.deepEqual(printed.map(([tag, row]) => [tag, JSON.parse(row).event]), [[prefix, '输入框聚焦']]);
+  trace.track({ id: '3', field: 'price' }, '输入框聚焦');
+  assert.equal(trace.write('页面实际滚动', { delta: 15 }), 2);
+  t.mock.timers.tick(0);
+  scrollTop = 215;
+  t.mock.timers.tick(60);
+  assert.equal(printed.length, 1);
+  trace.stop();
+  assert.equal(printed.length, 2);
+  assert.equal(printed[1][0], prefix);
+  const printedBatch = printed[1][1].split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(printedBatch.map(row => row.event), ['页面实际滚动', '位置采样', '位置采样']);
+
+  assert.equal(await trace.copy(), true);
+  const rows = clipboard.split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(rows.map(row => row.seq), [1, 2, 3, 4]);
+  assert.deepEqual(printedBatch, rows.slice(1));
+  assert.equal(rows[0].value, '012.50');
+  assert.deepEqual(rows[3].card, { from: { top: 160, bottom: 380 }, to: { top: 145, bottom: 365 }, delta: { top: -15, bottom: -15 } });
+  assert.deepEqual(rows[3].input, { from: { top: 280, bottom: 310 }, to: { top: 265, bottom: 295 }, delta: { top: -15, bottom: -15 } });
+  assert.deepEqual(rows[3].viewport, { from: { scrollTop: 200 }, to: { scrollTop: 215 }, delta: { scrollTop: 15 } });
+});
+
+test('键盘只让开被挡住的部分，输入框露出或高度重复时不滚动', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { page, viewport, changeKeyboardHeight } = draftKeyboardViewport();
+  t.after(() => page.onUnload());
+  viewport.inputs = { '#draft-search-input': { bottom: 600 }, '#draft-price-1-input': { bottom: 644.2 } };
+  const search = draftInputEvent('search', undefined, '', 300);
+  page.onDraftInputFocus(search);
+  changeKeyboardHeight(300);
+  t.mock.timers.tick(80);
+  assert.deepEqual(viewport.measurements, ['#draft-search-input']);
+  assert.deepEqual(viewport.scrolls, []);
+  assert.equal(page.data.keyboardSpace, 0);
+
+  const price = draftInputEvent('price', '1', '', 330);
+  page.onDraftInputFocus(price);
+  t.mock.timers.tick(180);
+  changeKeyboardHeight(280);
+  t.mock.timers.tick(79);
+  assert.deepEqual(viewport.scrolls, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(viewport.scrolls, [{ scrollTop: 225, duration: 0 }]);
+
+  changeKeyboardHeight(280);
+  t.mock.timers.tick(280);
+  assert.deepEqual(viewport.measurements, ['#draft-search-input', '#draft-price-1-input']);
+  assert.equal(page.data.keyboardSpace, 0);
+});
+
+test('当前窗口缩小时用更近的遮挡边界，只有页尾缺少滚动距离才补留白', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { page, viewport, movePage, changeKeyboardHeight } = draftKeyboardViewport();
+  t.after(() => page.onUnload());
+  viewport.windowHeight = 380;
+  viewport.inputs['#draft-cost-1-input'] = { bottom: 595 };
+  const cost = draftInputEvent('cost', '1', '', 280);
+  page.onDraftInputFocus(cost);
+  t.mock.timers.tick(280);
+  assert.deepEqual(viewport.scrolls, [{ scrollTop: 215, duration: 0 }]);
+  assert.equal(page.data.keyboardSpace, 0);
+
+  viewport.windowHeight = 700;
+  viewport.pageBottom = 915;
+  viewport.inputs['#draft-price-1-input'] = { bottom: 650 };
+  const setData = page.setData;
+  page.setData = function(patch, callback) {
+    if (patch.keyboardSpace > 0) viewport.inputs['#draft-price-1-input'].bottom = 646;
+    return setData.call(this, patch, callback);
+  };
+  const price = draftInputEvent('price', '1', '', 280);
+  page.onDraftInputFocus(price);
+  changeKeyboardHeight(280);
+  t.mock.timers.tick(80);
+  const scrolls = [{ scrollTop: 215, duration: 0 }, { scrollTop: 226, duration: 0 }];
+  assert.deepEqual(viewport.scrolls, scrolls);
+  assert.deepEqual(viewport.measurements, ['#draft-cost-1-input', '#draft-price-1-input', '#draft-price-1-input']);
+  assert.equal(page.data.keyboardSpace, 15);
+
+  changeKeyboardHeight(0);
+  page.onDraftInputBlur(price);
+  t.mock.timers.tick(280);
+  assert.deepEqual(viewport.scrolls, scrolls);
+  assert.equal(page.data.keyboardSpace, 15);
+
+  movePage(205);
+  assert.equal(page.data.keyboardSpace, 0);
+  assert.deepEqual(viewport.scrolls, scrolls);
+});
+
+test('切换输入框或手动拖动后忽略未完成的键盘避让', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { page, viewport, movePage, changeKeyboardHeight } = draftKeyboardViewport();
+  t.after(() => page.onUnload());
+  viewport.inputs['#draft-cost-1-input'] = { bottom: 700 };
+  viewport.inputs['#draft-price-1-input'] = { bottom: 700 };
+  const cost = draftInputEvent('cost', '1', '', 280);
+  page.onDraftInputFocus(cost);
+  changeKeyboardHeight(280);
+  viewport.deferMeasurement = true;
+  t.mock.timers.tick(80);
+  const price = draftInputEvent('price', '1', '', 280);
+  page.onDraftInputFocus(price);
+  viewport.completeMeasurement();
+  page.onDraftTouchStart({ target: { dataset: {} }, touches: [{ clientY: 330 }] });
+  page.onDraftTouchMove({ touches: [{ clientY: 300 }] });
+  changeKeyboardHeight(300);
+  movePage(160);
+  t.mock.timers.tick(280);
+  assert.deepEqual(viewport.measurements, ['#draft-cost-1-input']);
+  assert.deepEqual(viewport.scrolls, []);
+  assert.equal(page.data.keyboardSpace, 0);
+});
+
+test('换键盘的新高度先到，后续原生回滑稳定后按原位输入框重新避让', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const env = draftKeyboardViewport();
+  const { page, viewport, movePage, changeKeyboardHeight } = env;
+  assert.equal(env.listeningForKeyboardHeight, true);
+  viewport.inputs = { '#draft-price-1-input': { bottom: 570 }, '#draft-article-1-input': { bottom: 590 } };
+  const price = draftInputEvent('price', '1', '', 250);
+  page.onDraftInputFocus(price);
+  changeKeyboardHeight(250);
+  t.mock.timers.tick(80);
+  assert.deepEqual(viewport.scrolls, []);
+
+  page.onDraftInputBlur(price);
+  changeKeyboardHeight(300);
+  t.mock.timers.tick(150);
+  page.onDraftInputFocus(draftInputEvent('article', '1', '', 0));
+  t.mock.timers.tick(280);
+  assert.deepEqual(viewport.measurements, ['#draft-price-1-input', '#draft-article-1-input']);
+  assert.deepEqual(viewport.scrolls, []);
+
+  t.mock.timers.tick(120);
+  movePage(195);
+  t.mock.timers.tick(40);
+  movePage(150);
+  t.mock.timers.tick(79);
+  assert.deepEqual(viewport.scrolls, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(viewport.scrolls, [{ scrollTop: 190, duration: 0 }]);
+  assert.equal(page.data.keyboardSpace, 0);
+
+  const article = draftInputEvent('article', '2', '', 0);
+  viewport.inputs['#draft-article-2-input'] = { bottom: 605 };
+  page.onDraftInputFocus(article);
+  t.mock.timers.tick(280);
+  assert.deepEqual(viewport.scrolls, [{ scrollTop: 190, duration: 0 }, { scrollTop: 205, duration: 0 }]);
+
+  page.onUnload();
+  assert.equal(env.listeningForKeyboardHeight, false);
+});
+
+test('草稿货号、售价和成本原位修改，失焦各自保存且不清除后来聚焦的字段', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const saved = [];
+  const { page } = draftBox({ options: { box: 'public' },
+    list: async () => ({ content: ['1', '3'].map(id => ({ id, draftType: 'create', version: 1 })), hasNext: false }),
+    pricingSave: async (model, changes) => {
+      saved.push({ id: model.record.id, article: changes.articleChanged ? changes.articleNo : undefined,
+        price: changes.priceChanged ? changes.priceInput : undefined, cost: changes.costChanged ? changes.costInput : undefined });
+      const data = { ...model.record.draftData };
+      if (changes.articleChanged) data.articleNo = changes.articleNo;
+      if (changes.priceChanged) data.skuList = [{ price: changes.priceInput }];
+      if (changes.costChanged) data.costPrice = changes.costInput;
+      model.record = { ...model.record, version: model.record.version + 1, draftData: data };
+      return model.record;
+    } });
+  await page.reload();
+  await Promise.all(page.data.items.map(row => page.ensurePricing(row)));
+  const article = draftInputEvent('article', '1', 'ABC-1');
+  const price = draftInputEvent('price', '3', '226');
+  const cost = draftInputEvent('cost', '3', '18');
+
+  page.onDraftInputFocus(article);
+  page.onDraftFieldInput(article);
+  page.onDraftInputFocus(draftInputEvent('price', '3', ''));
+  await page.onDraftCardInputBlur(article);
+  t.mock.timers.tick(120);
+  assert.equal(page.data.inputFocused, true);
+  assert.equal(page.data.items[0].pricing.articleNo, 'ABC-1');
+
+  await page.onDraftCardInputBlur(price);
+  t.mock.timers.tick(120);
+  assert.equal(page.data.inputFocused, false);
+  assert.equal(page.data.items[1].pricing.priceInput, '226.00');
+  page.onDraftInputFocus(cost);
+  page.onDraftCostInput(cost);
+  await page.onDraftCardInputBlur(cost);
+  assert.equal(page.data.items[1].pricing.costInput, '18');
+  assert.equal(page.data.items[0].version, 2);
+  assert.equal(page.data.items[1].version, 3);
+  assert.deepEqual(saved, [
+    { id: '1', article: 'ABC-1', price: undefined, cost: undefined },
+    { id: '3', article: undefined, price: '226', cost: undefined },
+    { id: '3', article: undefined, price: undefined, cost: '18' }
+  ]);
+  page.onUnload();
+});
+
+test('保存中再次聚焦同一输入框，失焦保留后台归一化的成本', async () => {
+  let finishSave;
+  const saved = [];
+  const { page } = draftBox({ list: async () => ({ content: [{ id: '1', version: 1 }], hasNext: false }),
+    pricingSave: async (model, changes) => {
+      saved.push(changes.costInput);
+      if (saved.length === 1) await new Promise(resolve => { finishSave = resolve; });
+      model.record = { ...model.record, version: model.record.version + 1, draftData: { costPrice: '12' } };
+      return model.record;
+    } });
+  await page.reload();
+  await page.ensurePricing(page.data.items[0]);
+  const cost = draftInputEvent('cost', '1', '12.00');
+  page.onDraftInputFocus(draftInputEvent('cost', '1', ''));
+  const saving = page.onDraftCardInputBlur(cost);
+  page.onDraftInputFocus(cost);
+  finishSave();
+  await saving;
+  await page.onDraftCardInputBlur(cost);
+  assert.deepEqual(saved, ['12.00']);
+  assert.equal(page.data.items[0].pricing.costInput, '12');
+  page.onUnload();
+});
+
+test('聚焦草稿框时点空白或操作按钮先收键盘，再点照常操作', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { page, routes, keyboardDismissals } = draftBox({ options: { box: 'public' },
+    list: async () => ({ content: [{ id: '3', draftType: 'create', box: 'public', version: 1 }], hasNext: false }) });
+  await page.reload();
+  await page.ensurePricing(page.data.items[0]);
+  const cost = draftInputEvent('cost', '3', '');
+  page.onDraftInputFocus(cost);
+  assert.equal(page.dismissDraftKeyboardOnTap(cost), false);
+  assert.equal(page.data.inputFocused, true);
+
+  const blank = { target: { dataset: {} } };
+  page.onDraftTouchStart(blank);
+  assert.equal(page.dismissDraftKeyboardOnTap(blank), true);
+  assert.equal(keyboardDismissals.length, 1);
+
+  page.onDraftInputFocus(cost);
+  const edit = { ...blank, currentTarget: { dataset: { id: '3', action: 'openDraft' } } };
+  page.onDraftTouchStart(edit);
+  await page.onDraftCardInputBlur(cost);
+  await page.onDraftAction(edit);
+  assert.equal(routes.length, 0);
+  t.mock.timers.tick(120);
+  page.onDraftTouchStart(edit);
+  await page.onDraftAction(edit);
+  assert.equal(routes.length, 1);
+
+  const search = draftInputEvent('search', undefined, '');
+  page.onDraftInputFocus(search);
+  assert.equal(page.data.inputFocused, true);
+  page.onDraftInputBlur(search);
+  t.mock.timers.tick(120);
+  assert.equal(page.data.inputFocused, false);
+  page.onUnload();
+});
+
+test('页面触底加载下一页，下拉刷新成功、失败和忙碌时都停止刷新动画', async () => {
+  let failRefresh = false;
+  const queries = [];
+  const env = draftBox({ options: { box: 'public' }, list: async ({ page }) => {
+    queries.push(page);
+    if (failRefresh) throw new Error('网络异常');
+    return { content: [{ id: String(page), version: 1 }], hasNext: page === 1 };
+  } });
+  await env.page.onPullDownRefresh();
+  await env.page.onReachBottom();
+  assert.deepEqual(queries, [1, 2]);
+  assert.deepEqual(Array.from(env.page.data.items, item => item.id), ['1', '2']);
+  assert.equal(env.stoppedRefreshes, 1);
+
+  failRefresh = true;
+  await env.page.onPullDownRefresh();
+  assert.equal(env.page.data.error, '网络异常');
+  assert.equal(env.stoppedRefreshes, 2);
+
+  env.page.setData({ publishing: true });
+  await env.page.onPullDownRefresh();
+  assert.deepEqual(queries, [1, 2, 1]);
+  assert.equal(env.stoppedRefreshes, 3);
+  env.page.onUnload();
+});
+
+test('公共草稿返回后只更新打开的卡片，保留已加载分页和其他卡片', async () => {
+  const queries = [], details = [];
+  let summaryCalls = 0;
+  const rows = [1, 2, 3].map(id => ({ id: String(id), version: 1, box: 'public', draftType: 'create', title: '原稿 ' + id }));
+  const { page } = draftBox({ options: { box: 'public' }, list: async ({ page }) => {
+    queries.push(page);
+    return { content: page === 1 ? rows.slice(0, 2) : rows.slice(2), hasNext: page < 3 };
+  }, summary: async () => { summaryCalls++; return { total: 4 }; }, loadDraft: async (id, box) => {
+    details.push([id, box]);
+    return { ...rows[2], version: 2, title: '改过的第三件', draftData: { costPrice: '12', articleNo: '300' } };
+  } });
+  await page.onShow();
+  await page.onReachBottom();
+  const [first, second] = page.data.items;
+  await page.openDraft({ currentTarget: { dataset: { id: '3' } } });
+  await page.onShow();
+  assert.deepEqual(queries, [1, 2]);
+  assert.deepEqual(details, [['3', 'public']]);
+  assert.equal(summaryCalls, 1);
+  assert.equal(page.data.items[0], first);
+  assert.equal(page.data.items[1], second);
+  assert.equal(page.data.items[2].title, '改过的第三件');
+  assert.equal(page.data.items[2].pricing.costInput, '12');
+  assert.equal(page.data.items[2].pricing.articleNo, '300');
+  assert.equal(page.data.items[2].draftData, undefined);
+  assert.equal(page._page, 2);
+  assert.equal(page.data.hasMore, true);
+});
+
+test('公共草稿从编辑页发布后只移除该卡片，下次翻页接上剩余草稿', async () => {
+  const queries = [];
+  let rows = [1, 2, 3, 4].map(id => ({ id: String(id), version: 1, box: 'public', draftType: 'create' }));
+  const { page } = draftBox({ options: { box: 'public' }, list: async ({ page }) => {
+    queries.push(page);
+    return { content: rows.slice((page - 1) * 2, page * 2), hasNext: page * 2 < rows.length };
+  }, summary: async () => ({ total: 4 }), loadDraft: async () => { throw { code: 'DRAFT_COMPLETED' }; } });
+  await page.onShow();
+  await page.openDraft({ currentTarget: { dataset: { id: '2' } } });
+  rows = rows.filter(item => item.id !== '2');
+  await page.onShow();
+  assert.deepEqual(queries, [1]);
+  assert.equal(page.data.total, 3);
+  assert.deepEqual(Array.from(page.data.items, item => item.id), ['1']);
+  await page.onReachBottom();
+  assert.deepEqual(queries, [1, 1, 2]);
+  assert.deepEqual(Array.from(page.data.items, item => item.id), ['1', '3', '4']);
+});
 
 test('公共草稿箱打开原稿，隐藏新增及单卡发布，并能分批删除超过百份的全选结果', async () => {
   const batches = [], published = [];
@@ -378,7 +908,7 @@ test('公共草稿箱默认一手顺序，档口筛选与创建时间排序沿�
   await env.page.selectSortOrder({ detail: { value: '2' } });
   assert.equal(env.page.data.sortIndex, 2);
   assert.deepEqual(Array.from(env.page.data.items, item => item.id), ['1']);
-  await env.page.loadMore();
+  await env.page.onReachBottom();
   assert.deepEqual(Array.from(env.page.data.items, item => item.id), ['1', '2']);
   assert.deepEqual(queries.map(({ page, sortOrder, importStall }) => [page, sortOrder, importStall]),
     [[1, 'source', undefined], [1, 'source', 'sliver'], [1, 'asc', 'sliver'], [2, 'asc', 'sliver']]);
@@ -435,7 +965,7 @@ test('草稿箱跨页选择带各自版本，批量失败保留选择和原列�
   const env = draftBox({ list: async ({ page }) => ({ content: [{ id: String(page), version: page + 3, draftType: 'create', summary: {} }], hasNext: page === 1 }),
     remove: async items => { deleted = items;throw new Error('草稿版本已变化'); } });
   await env.page.reload();env.page.toggleSelectMode();env.page.toggleSelect({ currentTarget: { dataset: { id: '1' } } });
-  await env.page.loadMore();env.page.toggleSelect({ currentTarget: { dataset: { id: '2' } } });
+  await env.page.onReachBottom();env.page.toggleSelect({ currentTarget: { dataset: { id: '2' } } });
   env.page.deleteSelected();await env.modals[0].success({ confirm: true });
   assert.deepEqual(JSON.parse(JSON.stringify(deleted)), [{ id: '1', version: 4 }, { id: '2', version: 5 }]);
   assert.equal(env.page.data.selectedCount, 2);assert.equal(env.page.data.items.length, 2);
@@ -543,14 +1073,16 @@ test('草稿卡片修改成本失焦自动保存，批量所选版本同步为�
   const env = draftBox({ list: async () => ({ content: [{ id: '1', version: 7 }], hasNext: false }) });
   await env.page.reload();await env.page.ensurePricing(env.page.data.items[0]);
   env.page.toggleSelectMode();env.page.toggleSelect({ currentTarget: { dataset: { id: '1' } } });
-  const event = { currentTarget: { dataset: { id: '1' } }, detail: { value: '12' } };
+  const event = draftInputEvent('cost', '1', '12');
+  env.page.onDraftInputFocus(event);
   env.page.onDraftCostInput(event);
   assert.equal(env.page.data.items[0].pricing.dirty, true);
-  await env.page.onDraftCostBlur(event);
+  await env.page.onDraftCardInputBlur(event);
   assert.equal(env.page.data.items[0].version, 8);
   assert.equal(env.page._selected.get('1'), 8);
   assert.equal(env.page.data.items[0].pricing.saved, true);
   assert.equal(env.page.data.items[0].pricing.dirty, false);
+  env.page.onUnload();
 });
 
 test('草稿卡片保存尚未完成时直接发布，等待最新成本保存并使用最新版本提交', async () => {
@@ -563,7 +1095,7 @@ test('草稿卡片保存尚未完成时直接发布，等待最新成本保存�
   await env.page.reload();await env.page.ensurePricing(env.page.data.items[0]);
   const event = { currentTarget: { dataset: { id: '1' } }, detail: { value: '12' } };
   env.page.onDraftCostInput(event);
-  const saving = env.page.onDraftCostBlur(event);
+  const saving = env.page.saveCardPricing('1').catch(() => {});
   const publishing = env.page.publishOne(event);
   assert.equal(submitted, undefined);
   finishSave();
@@ -582,12 +1114,12 @@ test('保存期间再次输入成本，旧响应不能把新输入标记为已�
   await env.page.reload();await env.page.ensurePricing(env.page.data.items[0]);
   const event = value => ({ currentTarget: { dataset: { id: '1' } }, detail: { value } });
   env.page.onDraftCostInput(event('10'));
-  const first = env.page.onDraftCostBlur(event('10'));
+  const first = env.page.saveCardPricing('1').catch(() => {});
   env.page.onDraftCostInput(event('20'));
   pending[0]();await first;
   assert.equal(env.page.data.items[0].pricing.costInput, '20');
   assert.equal(env.page.data.items[0].pricing.dirty, true);
-  const second = env.page.onDraftCostBlur(event('20'));
+  const second = env.page.saveCardPricing('1').catch(() => {});
   pending[1]();await second;
   assert.deepEqual(values, ['10', '20']);
   assert.equal(env.page.data.items[0].pricing.dirty, false);
@@ -599,7 +1131,7 @@ test('草稿卡片成本保存失败时保留输入并阻止发布，刷新也�
     pricingSave: async () => { throw new Error('计价失败'); }, publish: async () => { submitted = true; } });
   await env.page.reload();await env.page.ensurePricing(env.page.data.items[0]);
   const event = { currentTarget: { dataset: { id: '1' } }, detail: { value: '12' } };
-  env.page.onDraftCostInput(event);await env.page.onDraftCostBlur(event);
+  env.page.onDraftCostInput(event);await env.page.saveCardPricing('1').catch(() => {});
   assert.equal(env.page.data.items[0].pricing.error, '计价失败');
   await env.page.reload();
   assert.equal(env.page.data.items[0].pricing.costInput, '12');

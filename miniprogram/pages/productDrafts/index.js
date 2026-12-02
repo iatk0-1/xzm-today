@@ -3,6 +3,7 @@ const draft = require('../../utils/draft');
 const { getErrorMessage } = require('../../utils/error');
 const { publishDraft } = require('../../utils/productDraftPublisher');
 const { createDraftPricingEditor, quickDraftFields } = require('./productDraftPricing');
+const { createDraftKeyboardTrace } = require('./draftKeyboardTrace');
 
 const TYPES = [
   { value: '', label: '全部' }, { value: 'create', label: '普通新增' },
@@ -14,6 +15,16 @@ const SORT_ORDERS = [
   { value: 'desc', label: '创建时间倒序' },
   { value: 'asc', label: '创建时间正序' }
 ];
+const KEYBOARD_HEIGHT_SETTLE_MS = 80;
+const KEYBOARD_FOCUS_FALLBACK_MS = 280;
+const KEYBOARD_SCROLL_SETTLE_WINDOW_MS = 1000;
+const KEYBOARD_TRACE_WINDOW_MS = 1800;
+const DRAFT_INPUT_FIELDS = {
+  article: { label: '货号', valueKey: 'articleNo' },
+  price: { label: '售价', valueKey: 'priceInput' },
+  cost: { label: '统一成本', valueKey: 'costInput' },
+  search: { label: '搜索' }
+};
 
 function compareSourceOrder(a, b) {
   const leftStall = a.importStall || '';
@@ -32,11 +43,16 @@ function hasPendingEdits(model) {
   return model.costChanged || model.ruleChanged || model.articleChanged || model.priceChanged || model.pendingSave;
 }
 
+function isSameDraftInput(focus, { id, field }) {
+  return !!focus && focus.id === id && focus.field === field;
+}
+
 Page({
   data: { types: TYPES, typeIndex: 0, keyword: '', sessionId: '', box: '', items: [], total: 0, limit: 100,
     sortOrders: SORT_ORDERS, sortIndex: 0, importStall: '', stallChoices: ['全部档口'], stallIndex: 0,
     loading: false, refreshing: false, deleting: false, hasMore: false, error: '', moreError: '',
     selecting: false, selectedCount: 0, allSelected: false, selectingAll: false,
+    inputFocused: false, keyboardSpace: 0, keyboardTraceEnabled: false,
     publishing: false, publishProgress: '', authorized: false },
 
   onLoad(options) {
@@ -45,20 +61,94 @@ Page({
     this._sourceRows = new Map();
     this._pricingEditor = createDraftPricingEditor();
     this._pricingModels = new Map(); this._pricingLoads = new Map(); this._pricingSaves = new Map();
+    this._draftWindowHeight = wx.getWindowInfo().windowHeight;
+    this._draftKeyboardListener = event => this.onDraftKeyboardHeightChange(event);
+    wx.onKeyboardHeightChange(this._draftKeyboardListener);
     const box = options.box === 'public' ? 'public' : '';
-    this.setData({ box, sessionId: box ? '' : options.sessionId || '', types: box ? TYPES.slice(0, 2) : TYPES });
+    if (box) this._draftKeyboardTrace = createDraftKeyboardTrace(this, wx);
+    this.setData({ box, sessionId: box ? '' : options.sessionId || '', types: box ? TYPES.slice(0, 2) : TYPES,
+      keyboardTraceEnabled: !!this._draftKeyboardTrace });
+    this.writeDraftKeyboardTrace('键盘诊断已开启', { baselineWindowHeight: this._draftWindowHeight });
     if (box) wx.setNavigationBarTitle({ title: '公共草稿箱' });
   },
   async onShow() {
+    this._draftPageHidden = false;
+    this.writeDraftKeyboardTrace('页面显示');
     try {
       await auth.ensureAuthenticated({ silent: true });
       if (!auth.isAdmin() && !auth.isStallManager()) throw new Error('请切换到商品管理身份后查看草稿');
       if (this.data.box && !auth.canAccessMenu('publicProductDrafts')) throw new Error('当前角色未获授权使用公共草稿箱');
       this.setData({ authorized: true });
+      const openedDraftId = this._openedDraftId;
+      this._openedDraftId = null;
+      if (openedDraftId) return await this.refreshOpenedDraft(openedDraftId);
       await this.reload();
-    } catch (error) { this.setData({ authorized: false, error: getErrorMessage(error, '加载草稿失败') }); }
+    } catch (error) {
+      this._openedDraftId = null;
+      this.setData({ authorized: false, error: getErrorMessage(error, '加载草稿失败') });
+    }
   },
-  onUnload() { this._unloaded = true; this._generation++; },
+  onHide() {
+    this.writeDraftKeyboardTrace('页面隐藏');
+    this._draftKeyboardTrace?.stop();
+    this._draftTraceUntil = 0;
+    this._draftTraceTarget = null;
+    this._draftTraceKeyboardSeq = undefined;
+    this._draftTraceTouchSeq = undefined;
+    this._draftPageHidden = true;
+    this._draftKeyboardHeight = 0;
+    this._draftKeyboardFallback = null;
+    clearTimeout(this._draftKeyboardCheck);
+  },
+  onUnload() {
+    this._draftKeyboardTrace?.stop();
+    this._unloaded = true;
+    this._generation++;
+    clearTimeout(this._keyboardReset);
+    clearTimeout(this._draftKeyboardCheck);
+    wx.offKeyboardHeightChange(this._draftKeyboardListener);
+    const id = this._draftInputFocus?.id;
+    if (id !== undefined) this.saveCardPricing(String(id)).catch(() => {});
+  },
+  onResize(e) {
+    if (!this.isDraftKeyboardTraceActive()) return;
+    const { windowWidth, windowHeight } = e.size || {};
+    this.writeDraftKeyboardTrace('页面视口变化', { windowWidth, windowHeight });
+    this._draftKeyboardTrace.track(this._draftTraceTarget, '页面视口变化');
+  },
+  writeDraftKeyboardTrace(event, details) {
+    return this._draftKeyboardTrace?.write(event, details);
+  },
+  isDraftKeyboardTraceActive() {
+    return this._draftKeyboardTrace && !this._draftPageHidden && !this._unloaded && Date.now() <= this._draftTraceUntil;
+  },
+  describeDraftInput({ id, field }, value) {
+    const config = DRAFT_INPUT_FIELDS[field];
+    if (!config) return {};
+    if (field === 'search') return { field, fieldLabel: config.label };
+    const index = this.data.items.findIndex(item => item.id === String(id));
+    const row = this.data.items[index];
+    return { draftId: id, productTitle: row?.title, cardNumber: index >= 0 ? index + 1 : undefined,
+      field, fieldLabel: config.label, value: value ?? row?.pricing?.[config.valueKey] };
+  },
+  trackDraftInput(target, trigger) {
+    if (!this._draftKeyboardTrace) return;
+    this._draftTraceUntil = Date.now() + KEYBOARD_TRACE_WINDOW_MS;
+    this._draftKeyboardTrace.track(target, trigger);
+  },
+  async copyDraftKeyboardTrace() {
+    if (!this._draftKeyboardTrace) return;
+    const copied = await this._draftKeyboardTrace.copy();
+    wx.showToast({ title: copied ? '诊断日志已复制' : '诊断日志复制失败', icon: 'none' });
+  },
+  async onPullDownRefresh() {
+    try {
+      if (!this.data.refreshing) await this.reload();
+    } finally {
+      wx.stopPullDownRefresh();
+    }
+  },
+  onReachBottom() { return this.loadMore(); },
   onKeywordInput(e) { this.setData({ keyword: e.detail.value }); },
   search() { this.reload(); },
   clearSearch() { this.setData({ keyword: '' }); this.reload(); },
@@ -80,17 +170,24 @@ Page({
 
   async reload({ sortIndex, importStall, stallIndex } = {}) {
     if (!this.data.authorized || this.isBatchBusy()) return;
+    const focus = this._draftInputFocus;
+    if (focus?.id !== undefined) {
+      focus.userScrolling = true;
+      clearTimeout(this._draftKeyboardCheck);
+      wx.hideKeyboard({});
+    }
     try { await this.flushPricingChanges(); }
     catch (_) { return; }
     if (this._unloaded) return;
     this._pricingEditor.resetRules();
     this._pricingModels.clear(); this._pricingLoads.clear();
     this._generation++;
+    this._backfillPage = false;
     this._page = 0; this._selected.clear(); this._publishErrors.clear();
     this._sourceRows.clear();
     this.setData({ sortIndex: sortIndex ?? this.data.sortIndex, importStall: importStall ?? this.data.importStall,
       stallIndex: stallIndex ?? this.data.stallIndex, items: [], selectedCount: 0, allSelected: false, hasMore: false,
-      error: '', moreError: '', refreshing: true });
+      error: '', moreError: '', refreshing: true, keyboardSpace: 0 });
     const generation = this._generation;
     const count = this.loadSummary().then(value => {
       if (this._unloaded || generation !== this._generation) return;
@@ -110,7 +207,21 @@ Page({
       ...(this.data.importStall ? { importStall: this.data.importStall } : {}) });
   },
 
-  async fetchPage(page, generation) {
+  toDraftRow(item) {
+    const id = String(item.id);
+    const { draftData, contextToken, clientDraftKey, ...metadata } = item;
+    return { ...metadata, id,
+      typeLabel: (TYPES.find(type => type.value === item.draftType) || {}).label || '历史草稿',
+      savedText: draft.formatTime(item.savedAt), selected: this._selected.has(id),
+      stallsText: (item.summary?.stalls || []).map(stall => stall.name).join('、'),
+      warningText: [this._publishErrors.get(id), ...(item.warnings || [])].filter(Boolean).join('；'),
+      pricing: { loading: true, ready: false, costInput: '', articleNo: item.summary?.articleNo || '', ruleName: '加载中…', rules: [] } };
+  },
+  rememberSourceRow({ id, title, importStall, importPosition, createdAt }) {
+    if (this.data.box) this._sourceRows.set(id, { id, title, importStall, importPosition, createdAt });
+  },
+
+  async fetchPage(page, generation, backfill = false) {
     this.setData({ loading: true, moreError: '' });
     try {
       const value = await draft.list({ page, size: 20, keyword: this.data.keyword.trim(),
@@ -118,28 +229,256 @@ Page({
         ...(this.data.box ? { sortOrder: SORT_ORDERS[this.data.sortIndex].value } : {}),
         ...(this.data.importStall ? { importStall: this.data.importStall } : {}) });
       if (this._unloaded || generation !== this._generation) return;
-      const rows = (value.content || []).map(item => ({ ...item, id: String(item.id),
-        typeLabel: (TYPES.find(type => type.value === item.draftType) || {}).label || '历史草稿',
-        savedText: draft.formatTime(item.savedAt), selected: this._selected.has(String(item.id)),
-        stallsText: ((item.summary || {}).stalls || []).map(stall => stall.name).join('、'),
-        warningText: [this._publishErrors.get(String(item.id)), ...(item.warnings || [])].filter(Boolean).join('；'),
-        pricing: { loading: true, ready: false, costInput: '', articleNo: item.summary?.articleNo || '', ruleName: '加载中…', rules: [] } }));
-      if (this.data.box) rows.forEach(({ id, title, importStall, importPosition, createdAt }) => {
-        this._sourceRows.set(id, { id, title, importStall, importPosition, createdAt });
-      });
-      const merged = page === 1 ? rows : this.data.items.concat(rows);
+      const existing = backfill ? new Set(this.data.items.map(item => item.id)) : null;
+      const rows = (value.content || []).filter(item => !existing?.has(String(item.id))).map(item => this.toDraftRow(item));
+      rows.forEach(row => this.rememberSourceRow(row));
+      const merged = page === 1 && !backfill ? rows : this.data.items.concat(rows);
       this._page = page;
+      if (backfill || page === 1) this._backfillPage = false;
       this.setData({ items: merged.filter((row, i, all) => all.findIndex(item => item.id === row.id) === i),
         hasMore: !!value.hasNext });
       this.syncSelection();
       this.hydratePricing(rows);
     } catch (error) {
-      if (!this._unloaded && generation === this._generation) this.setData(page === 1
+      if (!this._unloaded && generation === this._generation) this.setData(page === 1 && !backfill
         ? { error: getErrorMessage(error, '加载草稿失败，请重试') }
         : { moreError: getErrorMessage(error, '加载更多失败，请重试') });
     } finally {
       if (!this._unloaded && generation === this._generation) this.setData({ loading: false });
     }
+  },
+  onDraftInputFocus(e) {
+    clearTimeout(this._keyboardReset);
+    clearTimeout(this._draftKeyboardCheck);
+    const { id, field } = e.currentTarget.dataset;
+    const type = field === 'price' || field === 'cost' ? 'digit' : 'text';
+    const focus = { id, field, value: e.detail?.value, height: 0, revision: 0 };
+    this._draftInputFocus = focus;
+    if (!this.data.inputFocused) this.setData({ inputFocused: true });
+    const previous = this._draftKeyboardFallback;
+    const reportedHeight = Math.max(0, Number(e.detail?.height) || 0);
+    const height = this._draftKeyboardHeight || reportedHeight || (previous?.type === type ? previous.height : 0);
+    if (this._draftKeyboardTrace) {
+      const input = { id, field };
+      this._draftTraceTarget = input;
+      focus.traceSeq = this.writeDraftKeyboardTrace('输入框聚焦', { ...this.describeDraftInput(input, e.detail?.value),
+        keyboardType: type, reportedHeight, globalHeight: this._draftKeyboardHeight ?? 0,
+        fallbackHeight: previous?.height, heightUsed: height, scrollTop: this._draftScrollTop });
+      this.trackDraftInput(input, '输入框聚焦');
+    }
+    if (reportedHeight && !this._draftKeyboardHeight) this._draftKeyboardFallback = { type, height: reportedHeight };
+    if (height > 0) this.updateDraftKeyboardHeight(focus, height, KEYBOARD_FOCUS_FALLBACK_MS, '输入框聚焦');
+  },
+  onDraftKeyboardHeightChange(e) {
+    if (this._unloaded || this._draftPageHidden) return;
+    const height = Math.max(0, Number(e.height) || 0);
+    const previousHeight = this._draftKeyboardHeight;
+    // 键盘高度可能先于新输入框的 focus，也可能落在两个输入框的交接间隙。
+    this._draftKeyboardHeight = height;
+    this._draftKeyboardFallback = null;
+    const focus = this._draftInputFocus;
+    if (this._draftKeyboardTrace) {
+      this._draftTraceKeyboardSeq = this.writeDraftKeyboardTrace('微信报告键盘高度', { fromHeight: previousHeight ?? 0, toHeight: height,
+        delta: height - (previousHeight ?? 0), duration: e.duration, focusSeq: focus?.traceSeq, field: focus?.field,
+        decision: !focus ? '焦点交接中，记住新高度' : (previousHeight === height && focus.height === height ? '相同高度，略过' : '更新当前焦点') });
+      if (this.isDraftKeyboardTraceActive()) this.trackDraftInput(focus || this._draftTraceTarget, '微信报告键盘高度');
+    }
+    if (!focus || (previousHeight === height && focus.height === height)) return;
+    this.updateDraftKeyboardHeight(focus, height, KEYBOARD_HEIGHT_SETTLE_MS, '微信报告键盘高度');
+  },
+  updateDraftKeyboardHeight(focus, height, delay, trigger) {
+    clearTimeout(this._draftKeyboardCheck);
+    focus.height = height;
+    focus.checkUntil = Date.now() + KEYBOARD_SCROLL_SETTLE_WINDOW_MS;
+    if (!height) {
+      focus.revision++;
+      focus.userScrolling = false;
+      this.writeDraftKeyboardTrace('取消待执行测量', { trigger: '键盘高度归零', focusSeq: focus.traceSeq });
+    } else if (!focus.userScrolling) {
+      this.queueDraftKeyboardCheck(focus, delay, trigger);
+    } else {
+      this.writeDraftKeyboardTrace('略过测量', { trigger, reason: '用户正在拖动', focusSeq: focus.traceSeq, height });
+    }
+  },
+  queueDraftKeyboardCheck(focus, delay = KEYBOARD_HEIGHT_SETTLE_MS, trigger) {
+    clearTimeout(this._draftKeyboardCheck);
+    const revision = ++focus.revision;
+    this.writeDraftKeyboardTrace('安排避让测量', { trigger, focusSeq: focus.traceSeq, revision, delay, height: focus.height });
+    this._draftKeyboardCheck = setTimeout(() => this.revealDraftInput(focus, revision, false, trigger), delay);
+  },
+  revealDraftInput(focus, revision, spaceAdded = false, trigger) {
+    const generation = this._generation;
+    const lastScrollTop = this._draftScrollTop;
+    const isCurrent = () => !this._unloaded && !this._draftPageHidden && generation === this._generation && this._draftInputFocus === focus
+      && focus.revision === revision && !focus.userScrolling;
+    if (!isCurrent()) {
+      this.writeDraftKeyboardTrace('略过测量', { trigger, focusSeq: focus.traceSeq, revision, reason: '焦点、页面或测量已变更' });
+      return;
+    }
+    const selector = focus.field === 'search' ? '#draft-search-input' : `#draft-${focus.field}-${focus.id}-input`;
+    const query = wx.createSelectorQuery();
+    query.select(selector).boundingClientRect();
+    query.select('#draft-page').boundingClientRect();
+    query.selectViewport().scrollOffset();
+    this.writeDraftKeyboardTrace('开始测量', { trigger, focusSeq: focus.traceSeq, revision, selector, spaceAdded, lastScrollTop });
+    query.exec(([input, page, viewport]) => {
+      if (!isCurrent() || !input || !page || !viewport) {
+        this.writeDraftKeyboardTrace('测量结果弃用', { trigger, focusSeq: focus.traceSeq, revision,
+          current: isCurrent(), inputTop: input?.top, inputBottom: input?.bottom, pageBottom: page?.bottom,
+          measuredScrollTop: viewport?.scrollTop, inputFound: !!input, pageFound: !!page, viewportFound: !!viewport });
+        return;
+      }
+      const windowHeight = wx.getWindowInfo().windowHeight;
+      const keyboardTop = Math.min(windowHeight, this._draftWindowHeight - focus.height);
+      // 键盘会覆盖视口或缩小视口。按实际遮住的距离移动，已露出的输入框原地待着。
+      const covered = input.bottom - keyboardTop;
+      const distance = Math.min(Math.ceil(covered), Math.floor(input.top));
+      const canScroll = distance > 0 && Number.isFinite(viewport.scrollTop);
+      this.writeDraftKeyboardTrace('避让测量结果', { trigger, focusSeq: focus.traceSeq, revision,
+        inputTop: input.top, inputBottom: input.bottom, pageBottom: page.bottom, measuredScrollTop: viewport.scrollTop,
+        lastReportedScrollTop: this._draftScrollTop, baselineWindowHeight: this._draftWindowHeight, windowHeight,
+        keyboardHeight: focus.height, keyboardTop, covered, distance, keyboardSpace: this.data.keyboardSpace, canScroll,
+        decision: canScroll ? '输入框被挡，计算滚动' : (covered <= 0 ? '输入框露出，页面不动' : '测量不足以安全滚动') });
+      if (!canScroll) return;
+      // 查询返回前页面位置可能已变，先抛掉旧坐标，避免旧目标把页面往回拉。
+      if (lastScrollTop !== this._draftScrollTop && Math.abs(this._draftScrollTop - viewport.scrollTop) > 1) {
+        this.writeDraftKeyboardTrace('测量结果弃用', { trigger, focusSeq: focus.traceSeq, revision, reason: '查询期间页面滚动位置已变' });
+        if (Date.now() <= focus.checkUntil) this.queueDraftKeyboardCheck(focus, undefined, '测量期间页面滚动');
+        return;
+      }
+      // 只在自然页尾不够滚时留空间，且按收键盘后的视口算，避免收起时夹回去。
+      const extra = Math.ceil(this._draftWindowHeight + distance - page.bottom);
+      if (!spaceAdded && extra > 0) {
+        const keyboardSpace = this.data.keyboardSpace + extra;
+        this.writeDraftKeyboardTrace('增加页底留白', { focusSeq: focus.traceSeq, fromSpace: this.data.keyboardSpace, toSpace: keyboardSpace });
+        this.setData({ keyboardSpace }, () => this.revealDraftInput(focus, revision, true, '页底留白渲染完成'));
+      } else {
+        const scrollTop = Math.max(0, viewport.scrollTop) + distance;
+        const options = { scrollTop, duration: 0 };
+        if (this._draftKeyboardTrace) {
+          const seq = this.writeDraftKeyboardTrace('程序请求滚动', { trigger, focusSeq: focus.traceSeq,
+            fromScrollTop: viewport.scrollTop, toScrollTop: scrollTop, delta: scrollTop - viewport.scrollTop, duration: options.duration });
+          this._draftTraceCommand = { seq, at: Date.now(), focusSeq: focus.traceSeq, from: viewport.scrollTop, to: scrollTop };
+          options.success = () => this.writeDraftKeyboardTrace('程序滚动接口成功', { commandSeq: seq });
+          options.fail = () => this.writeDraftKeyboardTrace('程序滚动接口失败', { commandSeq: seq });
+          this.trackDraftInput(focus, '程序请求滚动');
+        }
+        wx.pageScrollTo(options);
+      }
+    });
+  },
+  onPageScroll(e) {
+    const top = e?.scrollTop;
+    if (Number.isFinite(top)) {
+      const previous = this._draftScrollTop;
+      this._draftScrollTop = top;
+      const focus = this._draftInputFocus;
+      if (this.isDraftKeyboardTraceActive()) {
+        const delta = Number.isFinite(previous) ? top - previous : undefined;
+        const command = this._draftTraceCommand;
+        const recentCommand = command && command.focusSeq === focus?.traceSeq && Date.now() - command.at <= 650;
+        const commandMatches = recentCommand && delta > 0 && top >= command.from && top <= command.to + 1;
+        this.writeDraftKeyboardTrace('页面实际滚动', { focusSeq: focus?.traceSeq, target: this._draftTraceTarget,
+          fromScrollTop: previous, toScrollTop: top, delta, direction: delta < 0 ? '卡片向下' : delta > 0 ? '卡片向上' : '无位移或首帧',
+          trigger: focus?.userScrolling ? '检测到手指拖动' : commandMatches ? '与最近程序请求同向' : '未匹配程序请求或拖动',
+          latestCommandSeq: recentCommand ? command.seq : undefined, latestKeyboardSeq: this._draftTraceKeyboardSeq,
+          latestTouchSeq: this._draftTraceTouchSeq, keyboardHeight: this._draftKeyboardHeight ?? 0 });
+      }
+      // 个别客户端切换键盘后仍会继续回滑。只在过渡期间等回滑停稳再量一次。
+      if (focus?.height && !focus.userScrolling && Date.now() <= focus.checkUntil && previous - top > 1) {
+        this.queueDraftKeyboardCheck(focus, undefined, '页面实际向下回滑');
+      }
+    }
+    this.trimDraftKeyboardSpace();
+  },
+  trimDraftKeyboardSpace() {
+    const space = this.data.keyboardSpace;
+    if (!space || this.data.inputFocused || this._checkingKeyboardSpace || this._unloaded) return;
+    const generation = this._generation;
+    this._checkingKeyboardSpace = true;
+    const query = wx.createSelectorQuery();
+    query.select('#draft-page').boundingClientRect();
+    query.exec(([page]) => {
+      this._checkingKeyboardSpace = false;
+      const canTrim = !this._unloaded && generation === this._generation && !this.data.inputFocused
+        && space === this.data.keyboardSpace && page?.bottom - space >= this._draftWindowHeight;
+      this.writeDraftKeyboardTrace('检查页底留白', { space, pageBottom: page?.bottom,
+        naturalPageBottom: page ? page.bottom - space : undefined, baselineWindowHeight: this._draftWindowHeight, canTrim });
+      if (canTrim) {
+        this.writeDraftKeyboardTrace('清除页底留白', { fromSpace: space, toSpace: 0, scrollTop: this._draftScrollTop });
+        this.setData({ keyboardSpace: 0 });
+      }
+    });
+  },
+  onDraftInputBlur(e) {
+    const input = e.currentTarget.dataset;
+    const focus = this._draftInputFocus;
+    const current = isSameDraftInput(focus, input);
+    if (this._draftKeyboardTrace) {
+      this.writeDraftKeyboardTrace('输入框失焦', { ...this.describeDraftInput(input, e.detail?.value), current,
+        focusSeq: current ? focus.traceSeq : undefined, scrollTop: this._draftScrollTop });
+      if (current) this.trackDraftInput(input, '输入框失焦');
+    }
+    if (!current) return;
+    this._draftInputFocus = null;
+    clearTimeout(this._draftKeyboardCheck);
+    // 原生输入框可能先失焦，刚点的按钮随后才收到 tap。
+    clearTimeout(this._keyboardReset);
+    this._keyboardReset = setTimeout(() => {
+      if (!this._unloaded && !this._draftInputFocus) {
+        this.writeDraftKeyboardTrace('失焦后清理输入状态');
+        this._draftKeyboardFallback = null;
+        this.setData({ inputFocused: false });
+        this.trimDraftKeyboardSpace();
+      }
+    }, 120);
+  },
+  onDraftTouchStart(e) {
+    this._draftTouchStartY = e.touches?.[0]?.clientY;
+    this._dismissDraftOnTap = this.data.inputFocused && !e.target.dataset?.draftInput;
+    if (!this._draftKeyboardTrace) return;
+    const input = e.target.dataset;
+    if (input?.draftInput && DRAFT_INPUT_FIELDS[input.field]) {
+      const target = { id: input.id, field: input.field };
+      this._draftTraceTarget = target;
+      this._draftTraceTouchSeq = this.writeDraftKeyboardTrace('手指点输入框', {
+        ...this.describeDraftInput(target), y: this._draftTouchStartY, scrollTop: this._draftScrollTop });
+      this.trackDraftInput(target, '手指点输入框');
+    } else if (this.isDraftKeyboardTraceActive()) {
+      this._draftTraceTouchSeq = this.writeDraftKeyboardTrace('手指碰到输入框外', { y: this._draftTouchStartY, scrollTop: this._draftScrollTop });
+    }
+  },
+  onDraftTouchMove(e) {
+    const focus = this._draftInputFocus;
+    const y = e.touches?.[0]?.clientY;
+    if (focus && !focus.userScrolling && Math.abs(y - this._draftTouchStartY) >= 8) {
+      focus.userScrolling = true;
+      clearTimeout(this._draftKeyboardCheck);
+      this._draftTraceTouchSeq = this.writeDraftKeyboardTrace('手指拖动，取消待执行测量', { focusSeq: focus.traceSeq, fromY: this._draftTouchStartY, toY: y });
+    }
+  },
+  dismissDraftKeyboardOnTap(e) {
+    if (e.target.dataset?.draftInput || (!this._dismissDraftOnTap && !this.data.inputFocused)) return false;
+    this._dismissDraftOnTap = false;
+    const focus = this._draftInputFocus;
+    this.writeDraftKeyboardTrace('程序请求收键盘', { trigger: '点击输入框外', focusSeq: focus?.traceSeq });
+    wx.hideKeyboard({ success: () => {
+      const stale = this._unloaded || !!(this._draftInputFocus && this._draftInputFocus !== focus);
+      this.writeDraftKeyboardTrace('收键盘接口成功', { focusSeq: focus?.traceSeq, stale });
+      if (stale) return;
+      this._draftInputFocus = null;
+      this._draftKeyboardHeight = 0;
+      this._draftKeyboardFallback = null;
+      clearTimeout(this._draftKeyboardCheck);
+      clearTimeout(this._keyboardReset);
+      this.setData({ inputFocused: false });
+      this.trimDraftKeyboardSpace();
+    } });
+    return true;
+  },
+  onDraftAction(e) {
+    if (this.dismissDraftKeyboardOnTap(e)) return;
+    return this[e.currentTarget.dataset.action](e);
   },
   async hydratePricing(rows) {
     const generation = this._generation;
@@ -156,28 +495,51 @@ Page({
   renderPricing(id) {
     if (this._unloaded) return;
     const model = this._pricingModels.get(id);
-    if (!model) return;
-    const pricing = { ready: true, loading: false, costInput: model.costInput, mixedCosts: model.mixedCosts,
+    const index = this.data.items.findIndex(item => item.id === id);
+    if (!model || index < 0) return;
+    const pricing = { ready: true, loading: false, costInput: String(model.costInput ?? ''), mixedCosts: model.mixedCosts,
       articleNo: model.articleNo, priceInput: model.priceInput, priceEditable: model.priceEditable,
       mixedPrices: model.mixedPrices, priceText: model.priceText,
       ruleName: model.ruleName || '未选择', rules: model.rules.map(rule => ({ id: rule.id, name: rule.name })),
       ruleIndex: Math.max(0, model.rules.findIndex(rule => rule.id === model.ruleId)),
       saving: !!model.saving, dirty: !!hasPendingEdits(model),
       saved: model.saved, error: model.error || '' };
-    this.setData({ items: this.data.items.map(row => row.id === id ? { ...row, pricing } : row) });
+    const previousCursors = this.data.items[index].pricing.cursors || {};
+    pricing.cursors = {};
+    for (const [field, value] of [['article', pricing.articleNo], ['price', pricing.priceInput], ['cost', pricing.costInput]]) {
+      const cursor = isSameDraftInput(this._draftInputFocus, { id, field }) ? previousCursors[field] : undefined;
+      pricing.cursors[field] = cursor ?? String(value ?? '').length;
+    }
+    if (this.isDraftKeyboardTraceActive()) {
+      const previous = this.data.items[index].pricing;
+      const status = state => ({ loading: !!state.loading, saving: !!state.saving, dirty: !!state.dirty,
+        saved: !!state.saved, hasError: !!state.error });
+      const before = status(previous);
+      const after = status(pricing);
+      if (Object.keys(after).some(key => before[key] !== after[key])) {
+        this.writeDraftKeyboardTrace('卡片状态渲染', { draftId: id, cardNumber: index + 1, from: before, to: after });
+      }
+    }
+    this.setData({ [`items[${index}].pricing`]: pricing });
   },
-  async ensurePricing(row) {
+  async ensurePricing(row, detail) {
     const id = String(row.id);
     const generation = this._generation;
+    const current = this.data.items.find(item => item.id === id);
+    if (!current || current.version !== row.version) return;
     const model = this._pricingModels.get(id);
     if (model && String(model.record.version) === String(row.version)) { this.renderPricing(id); return model; }
     if (this._pricingLoads.has(id)) return this._pricingLoads.get(id);
-    const loading = this._pricingEditor.load(row).then(value => {
-      if (!this._unloaded && generation === this._generation) { this._pricingModels.set(id, value); this.renderPricing(id); }
+    const isCurrent = () => !this._unloaded && generation === this._generation && this._pricingLoads.get(id) === loading;
+    const loading = this._pricingEditor.load(row, detail).then(value => {
+      if (isCurrent()) { this._pricingModels.set(id, value); this.renderPricing(id); }
       return value;
     }).catch(error => {
-      if (!this._unloaded && generation === this._generation) this.setData({ items: this.data.items.map(item => item.id === id
-        ? { ...item, pricing: { ready: false, loading: false, error: getErrorMessage(error, '加载成本和规则失败') } } : item) });
+      if (isCurrent()) {
+        const index = this.data.items.findIndex(item => item.id === id);
+        if (index >= 0) this.setData({ [`items[${index}].pricing`]: {
+          ready: false, loading: false, error: getErrorMessage(error, '加载成本和规则失败') } });
+      }
       throw error;
     }).finally(() => { if (this._pricingLoads.get(id) === loading) this._pricingLoads.delete(id); });
     this._pricingLoads.set(id, loading);
@@ -191,32 +553,42 @@ Page({
   onDraftCostInput(e) {
     if (this.isBatchBusy()) return;
     const id = String(e.currentTarget.dataset.id), model = this._pricingModels.get(id);
-    if (!model) return;
+    const focus = this._draftInputFocus;
+    if (isSameDraftInput(focus, e.currentTarget.dataset)) focus.value = e.detail.value;
+    if (!model || String(model.costInput ?? '') === e.detail.value) return;
+    if (this._draftKeyboardTrace) this.writeDraftKeyboardTrace('输入内容变化', {
+      ...this.describeDraftInput({ id, field: 'cost' }, e.detail.value), focusSeq: focus?.traceSeq, cursor: e.detail.cursor });
     model.costInput = e.detail.value; model.costChanged = true; model.mixedCosts = false;
     model.revision++; model.error = ''; model.saved = false;
     this.renderPricing(id);
-  },
-  onDraftCostBlur(e) {
-    const id = String(e.currentTarget.dataset.id), model = this._pricingModels.get(id);
-    if (!model) return;
-    if (!this.isBatchBusy() && String(model.costInput) !== e.detail.value) this.onDraftCostInput(e);
-    return this.saveCardPricing(id).catch(() => {});
   },
   onDraftFieldInput(e) {
     if (this.isBatchBusy()) return;
     const { id, field } = e.currentTarget.dataset;
     const model = this._pricingModels.get(String(id));
     if (!model || (field !== 'article' && (field !== 'price' || !model.priceEditable))) return;
+    const focus = this._draftInputFocus;
+    if (isSameDraftInput(focus, e.currentTarget.dataset)) focus.value = e.detail.value;
     const key = field === 'article' ? 'articleNo' : 'priceInput';
     if (model[key] === e.detail.value) return;
+    if (this._draftKeyboardTrace) this.writeDraftKeyboardTrace('输入内容变化', {
+      ...this.describeDraftInput({ id, field }, e.detail.value), focusSeq: focus?.traceSeq, cursor: e.detail.cursor });
     model[key] = e.detail.value;
     model[field + 'Changed'] = true;
     model.revision++; model.error = ''; model.saved = false;
     this.renderPricing(String(id));
   },
-  onDraftFieldBlur(e) {
-    this.onDraftFieldInput(e);
-    return this.saveCardPricing(String(e.currentTarget.dataset.id)).catch(() => {});
+  onDraftCardInputBlur(e) {
+    const { id, field } = e.currentTarget.dataset;
+    const focus = this._draftInputFocus;
+    const lastValue = isSameDraftInput(focus, { id, field }) ? focus.value : undefined;
+    this.onDraftInputBlur(e);
+    if (typeof e.detail?.value === 'string' && e.detail.value !== lastValue) {
+      if (field === 'cost') this.onDraftCostInput(e);
+      else this.onDraftFieldInput(e);
+    }
+    this.renderPricing(String(id));
+    return this.saveCardPricing(String(id)).catch(() => {});
   },
   onDraftRuleChange(e) {
     if (this.isBatchBusy()) return;
@@ -258,9 +630,12 @@ Page({
           model.error = '';
           this._publishErrors.delete(id);
           if (this._selected.has(id)) this._selected.set(id, record.version);
-          if (!this._unloaded) this.setData({ items: this.data.items.map(row => row.id === id
-            ? { ...row, version: record.version, savedText: draft.formatTime(record.savedAt),
-              warningText: (record.warnings || []).join('；') } : row) });
+          if (!this._unloaded) {
+            const index = this.data.items.findIndex(item => item.id === id);
+            if (index >= 0) this.setData({ [`items[${index}].version`]: record.version,
+              [`items[${index}].savedText`]: draft.formatTime(record.savedAt),
+              [`items[${index}].warningText`]: (record.warnings || []).join('；') });
+          }
         }
       } catch (error) {
         model.error = getErrorMessage(error, '商品信息未保存，请重试');
@@ -279,7 +654,16 @@ Page({
       if (hasPendingEdits(model) || model.saving) await this.saveCardPricing(id);
     }
   },
-  loadMore() { if (!this.isBatchBusy() && !this.data.loading && this.data.hasMore) return this.fetchPage(this._page + 1, this._generation); },
+  loadMore() { if (!this.isBatchBusy() && !this.data.loading && this.data.hasMore) return this.loadNextPage(); },
+  async loadNextPage() {
+    const generation = this._generation;
+    if (this._backfillPage) {
+      // 草稿在编辑页发布后，下一次翻页先补上移入已加载范围的草稿。
+      await this.fetchPage(this._page, generation, true);
+      if (generation !== this._generation || this.data.moreError || !this.data.hasMore) return;
+    }
+    return this.fetchPage(this._page + 1, generation);
+  },
   syncSelection() {
     const items = this.data.items.map(item => ({ ...item, selected: this._selected.has(item.id) }));
     this.setData({ items, selectedCount: this._selected.size,
@@ -305,7 +689,7 @@ Page({
     try {
       // 全选覆盖当前筛选的全部分页，避免只选中屏幕上已加载的草稿。
       while (this.data.hasMore && !this._unloaded) {
-        await this.fetchPage(this._page + 1, this._generation);
+        await this.loadNextPage();
         if (this.data.moreError) throw new Error(this.data.moreError);
       }
       if (this._unloaded) return;
@@ -384,17 +768,52 @@ Page({
   },
   async openDraft(e) {
     if (this.data.selecting) return this.toggleSelect(e);
-    if (this.isBatchBusy()) return;
+    if (this.isBatchBusy() || this._openedDraftId) return;
     let row = this.data.items.find(item => item.id === String(e.currentTarget.dataset.id));
     if (row && this._pricingModels.has(row.id)) {
       try { await this.saveCardPricing(row.id); } catch (_) { return; }
       if (this._unloaded) return;
       row = this.data.items.find(item => item.id === row.id);
     }
-    if (row) wx.navigateTo({ url: draft.editorUrl(row), events: { productUpdated: product => {
+    if (!row || this._openedDraftId) return;
+    const url = draft.editorUrl(row);
+    if (this.data.box) this._openedDraftId = row.id;
+    wx.navigateTo({ url, fail: () => { this._openedDraftId = null; }, events: { productUpdated: product => {
       const opener = this.getOpenerEventChannel && this.getOpenerEventChannel();
       if (opener && opener.emit) opener.emit('productUpdated', product);
     } } });
+  },
+  async refreshOpenedDraft(id) {
+    const generation = this._generation;
+    const current = this.data.items.find(item => item.id === id);
+    if (!current) return;
+    try {
+      const record = await draft.loadDraft(id, this.data.box);
+      if (this._unloaded || generation !== this._generation || String(record.version) === String(current.version)) return;
+      const index = this.data.items.findIndex(item => item.id === id);
+      const model = this._pricingModels.get(id);
+      if (index < 0 || this.data.items[index].version !== current.version || (model && hasPendingEdits(model))) return;
+      this._pricingModels.delete(id);
+      this._pricingLoads.delete(id);
+      this._publishErrors.delete(id);
+      if (this._selected.has(id)) this._selected.set(id, record.version);
+      const row = this.toDraftRow(record);
+      this.rememberSourceRow(row);
+      this.setData({ [`items[${index}]`]: row });
+      if (!row.capabilities || row.capabilities.edit) await this.ensurePricing(row, record).catch(() => {});
+    } catch (error) {
+      if (this._unloaded || generation !== this._generation) return;
+      if (error.code === 'DRAFT_COMPLETED' || error.code === 'DRAFT_NOT_FOUND') {
+        this._pricingModels.delete(id);
+        this._pricingLoads.delete(id);
+        this._publishErrors.delete(id);
+        this._sourceRows.delete(id);
+        this._selected.delete(id);
+        this._backfillPage = this.data.hasMore;
+        this.setData({ items: this.data.items.filter(item => item.id !== id), total: Math.max(0, this.data.total - 1) });
+        this.syncSelection();
+      } else wx.showToast({ title: getErrorMessage(error, '更新草稿失败，请稍后重试'), icon: 'none' });
+    }
   },
   async deleteOne(e) {
     let row = this.data.items.find(item => item.id === String(e.currentTarget.dataset.id));

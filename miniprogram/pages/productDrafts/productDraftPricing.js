@@ -53,8 +53,8 @@ function createDraftPricingEditor() {
   };
   return {
     resetRules() { globalRules = null; },
-    async load(item) {
-      const record = await draft.loadDraft(item.id, item.box);
+    async load(item, detail) {
+      const record = detail || await draft.loadDraft(item.id, item.box);
       draft.editorOptions(record);
       if (String(record.version) !== String(item.version)) throw new Error('草稿已更新，请刷新后设置成本和规则');
       if (record.capabilities && !record.capabilities.edit) throw new Error((record.warnings || []).join('；') || '该草稿暂不能修改');
