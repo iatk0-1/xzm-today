@@ -16,7 +16,7 @@ function paymentDeadline(order, createdAt) {
 function cancelPaymentMessage(order) {
   if (order && order.specialOfferPaymentDeadline) {
     return paymentDeadline(order) > Date.now()
-      ? '特价订单仅保留30秒，到期将自动取消，请尽快支付哦～'
+      ? '特价订单仅保留30秒，到期将自动取消，请尽快支付'
       : '特价订单的30秒支付时间已到，系统正在核对支付状态。';
   }
   return hasReadyStock(order)
@@ -32,7 +32,7 @@ async function specialOfferCancellationNotice(api, order) {
   } catch (_) {
     // 网络异常时仍提示跑单规则。
   }
-  return '对于特价商品，如果未支付取消订单，会记录跑单行为哦～';
+  return '对于特价商品，如果未支付取消订单，会记录跑单行为';
 }
 
 async function showCancelledPayment(wx, api, order, onClose) {
